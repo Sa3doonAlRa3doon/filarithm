@@ -202,6 +202,7 @@ class _ScannerPageState extends State<ScannerPage> {
         _error = null;
       });
     }
+    CameraController? controller;
     try {
       final devices = await availableCameras();
       if (devices.isEmpty) {
@@ -211,7 +212,7 @@ class _ScannerPageState extends State<ScannerPage> {
         (device) => device.lensDirection == CameraLensDirection.back,
         orElse: () => devices.first,
       );
-      final controller = CameraController(
+      controller = CameraController(
         selected,
         // Medium is sufficient for slicer text and avoids initialization
         // failures on devices that reject the highest stream size.
@@ -221,15 +222,18 @@ class _ScannerPageState extends State<ScannerPage> {
       await controller.initialize();
       if (!mounted) {
         await controller.dispose();
+        controller = null;
         return;
       }
       setState(() {
         _camera = controller;
         _error = null;
       });
+      controller = null;
     } catch (error) {
       if (mounted) setState(() => _error = 'Camera unavailable: $error');
     } finally {
+      await controller?.dispose();
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -242,14 +246,17 @@ class _ScannerPageState extends State<ScannerPage> {
       _busy = true;
       _error = null;
     });
+    XFile? image;
     try {
-      final image = await camera.takePicture();
+      image = await camera.takePicture();
       await _process(image.path);
-      final temporary = File(image.path);
-      if (await temporary.exists()) await temporary.delete();
     } catch (error) {
       if (mounted) setState(() => _error = 'Camera capture failed: $error');
     } finally {
+      if (image != null) {
+        final temporary = File(image.path);
+        if (await temporary.exists()) await temporary.delete();
+      }
       if (mounted) setState(() => _busy = false);
     }
   }
