@@ -33,7 +33,7 @@ class _HomeShellState extends State<HomeShell> {
     final pages = [
       DashboardPage(database: widget.database, onNavigate: _navigate),
       CalculatorPage(database: widget.database),
-      const ScannerPage(),
+      ScannerPage(active: _index == 2),
       InventoryPage(database: widget.database),
       JobsPage(database: widget.database),
       const ViewerPage(),

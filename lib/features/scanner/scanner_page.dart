@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
@@ -10,7 +11,9 @@ import '../../core/ocr/ocr_post_processor.dart';
 import '../../core/ocr/offline_ocr_service.dart';
 
 class ScannerPage extends StatefulWidget {
-  const ScannerPage({super.key});
+  const ScannerPage({super.key, this.active = true});
+
+  final bool active;
 
   @override
   State<ScannerPage> createState() => _ScannerPageState();
@@ -32,13 +35,36 @@ class _ScannerPageState extends State<ScannerPage> {
   @override
   void initState() {
     super.initState();
-    if (Platform.isAndroid) _initializeCamera();
+    if (Platform.isAndroid && widget.active) unawaited(_initializeCamera());
+  }
+
+  @override
+  void didUpdateWidget(covariant ScannerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!Platform.isAndroid || oldWidget.active == widget.active) return;
+    if (widget.active) {
+      unawaited(_initializeCamera());
+    } else {
+      unawaited(_disposeCamera());
+    }
   }
 
   @override
   void dispose() {
     _camera?.dispose();
     super.dispose();
+  }
+
+  Future<void> _disposeCamera() async {
+    final previous = _camera;
+    _camera = null;
+    await previous?.dispose();
+    if (mounted) {
+      setState(() {
+        _error = null;
+        _busy = false;
+      });
+    }
   }
 
   @override
@@ -57,7 +83,7 @@ class _ScannerPageState extends State<ScannerPage> {
           style: const TextStyle(color: Colors.white70),
         ),
         const SizedBox(height: 22),
-        if (Platform.isAndroid && _camera?.value.isInitialized == true)
+        if (Platform.isAndroid && widget.active && _camera?.value.isInitialized == true)
           ClipRRect(
             borderRadius: BorderRadius.circular(18),
             child: AspectRatio(
@@ -135,13 +161,13 @@ class _ScannerPageState extends State<ScannerPage> {
           spacing: 12,
           runSpacing: 12,
           children: [
-            if (Platform.isAndroid && _camera?.value.isInitialized == true)
+            if (Platform.isAndroid && widget.active && _camera?.value.isInitialized == true)
               FilledButton.icon(
                 onPressed: _busy ? null : _capture,
                 icon: const Icon(Icons.camera_alt),
                 label: const Text('Capture result'),
               ),
-            if (Platform.isAndroid && _camera?.value.isInitialized != true)
+            if (Platform.isAndroid && widget.active && _camera?.value.isInitialized != true)
               OutlinedButton.icon(
                 onPressed: _busy ? null : _initializeCamera,
                 icon: const Icon(Icons.refresh),
@@ -193,6 +219,7 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   Future<void> _initializeCamera() async {
+    if (!widget.active) return;
     final previous = _camera;
     _camera = null;
     await previous?.dispose();
@@ -220,7 +247,7 @@ class _ScannerPageState extends State<ScannerPage> {
         enableAudio: false,
       );
       await controller.initialize();
-      if (!mounted) {
+      if (!mounted || !widget.active) {
         await controller.dispose();
         controller = null;
         return;
