@@ -243,6 +243,12 @@ class AppUpdateService {
       _applyHeaders(request);
       final response = await request.close();
       if (response.statusCode != HttpStatus.ok) {
+        if (response.statusCode == HttpStatus.notFound &&
+            uri.path.endsWith('/releases/latest')) {
+          throw const UpdateException(
+            'No stable GitHub release has been published yet. The updater is ready once the first signed release is tagged.',
+          );
+        }
         throw UpdateException(
           'GitHub update check failed with HTTP ${response.statusCode}.',
         );

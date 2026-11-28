@@ -58,6 +58,34 @@ void main() {
     expect(AppUpdateService.compareVersions('1.0.0', '1.0.1'), lessThan(0));
   });
 
+  test('explains when GitHub has no stable release yet', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      request.response.statusCode = HttpStatus.notFound;
+      await request.response.close();
+    });
+    final service = AppUpdateService(
+      latestReleaseUri: Uri.parse(
+        'http://${server.address.address}:${server.port}/repos/test/releases/latest',
+      ),
+    );
+
+    await expectLater(
+      service.checkForUpdates(
+        currentVersion: '1.0.0',
+        target: UpdateTarget.androidArm64,
+      ),
+      throwsA(
+        isA<UpdateException>().having(
+          (error) => error.message,
+          'message',
+          contains('No stable GitHub release has been published yet'),
+        ),
+      ),
+    );
+  });
+
   test(
     'downloads to a partial file and verifies SHA-256 before rename',
     () async {

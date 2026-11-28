@@ -35,6 +35,8 @@ dependencies:
   material_ui: ^1.1.0
   archive: ^4.7.1
   camera: ^0.12.2
+  # Camera2 is more reliable on some Huawei/HarmonyOS devices than CameraX.
+  camera_android: ^0.10.13
   collection: ^1.19.1
   crypto: ^3.0.8
   csv: ^8.0.0

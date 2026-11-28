@@ -141,6 +141,12 @@ class _ScannerPageState extends State<ScannerPage> {
                 icon: const Icon(Icons.camera_alt),
                 label: const Text('Capture result'),
               ),
+            if (Platform.isAndroid && _camera?.value.isInitialized != true)
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _initializeCamera,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry camera'),
+              ),
             OutlinedButton.icon(
               onPressed: _busy ? null : _chooseImage,
               icon: const Icon(Icons.add_photo_alternate_outlined),
@@ -187,12 +193,29 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   Future<void> _initializeCamera() async {
+    final previous = _camera;
+    _camera = null;
+    await previous?.dispose();
+    if (mounted) {
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+    }
     try {
       final devices = await availableCameras();
-      if (devices.isEmpty) return;
+      if (devices.isEmpty) {
+        throw StateError('No camera was reported by Android.');
+      }
+      final selected = devices.firstWhere(
+        (device) => device.lensDirection == CameraLensDirection.back,
+        orElse: () => devices.first,
+      );
       final controller = CameraController(
-        devices.first,
-        ResolutionPreset.high,
+        selected,
+        // Medium is sufficient for slicer text and avoids initialization
+        // failures on devices that reject the highest stream size.
+        ResolutionPreset.medium,
         enableAudio: false,
       );
       await controller.initialize();
@@ -200,21 +223,34 @@ class _ScannerPageState extends State<ScannerPage> {
         await controller.dispose();
         return;
       }
-      setState(() => _camera = controller);
+      setState(() {
+        _camera = controller;
+        _error = null;
+      });
     } catch (error) {
       if (mounted) setState(() => _error = 'Camera unavailable: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _capture() async {
     final camera = _camera;
     if (camera == null) return;
-    final image = await camera.takePicture();
+    if (!camera.value.isInitialized || camera.value.isTakingPicture) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
+      final image = await camera.takePicture();
       await _process(image.path);
-    } finally {
       final temporary = File(image.path);
       if (await temporary.exists()) await temporary.delete();
+    } catch (error) {
+      if (mounted) setState(() => _error = 'Camera capture failed: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
