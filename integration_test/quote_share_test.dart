@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +12,8 @@ import 'package:filarithm/features/calculator/calculator_page.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
+  const shareChannel = MethodChannel('ae.aveonex.filarithm/share');
+
   const shareProbeSeconds = int.fromEnvironment(
     'FILARITHM_SHARE_PROBE_SECONDS',
     defaultValue: 2,
@@ -19,6 +22,25 @@ void main() {
   testWidgets(
     'creates an immutable quote and launches the Android PDF share flow',
     (tester) async {
+      // Keep the integration test deterministic: verify that production code
+      // requests the WhatsApp/share hand-off without leaving an emulator
+      // blocked behind an external chooser activity.
+      var shareRequested = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(shareChannel, (call) async {
+            if (call.method != 'shareWhatsApp') return false;
+            shareRequested = true;
+            expect(call.arguments, isA<Map<Object?, Object?>>());
+            final arguments = call.arguments! as Map<Object?, Object?>;
+            expect(arguments['filePath'], isA<String>());
+            expect(arguments['text'], contains('AVX-'));
+            return true;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(shareChannel, null),
+      );
+
       final database = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(database.close);
 
@@ -66,6 +88,7 @@ void main() {
 
       await _tapVisible(tester, find.text('Share PDF / WhatsApp'));
       await tester.pump(const Duration(seconds: 2));
+      expect(shareRequested, isTrue);
 
       // A longer probe delay can be supplied locally so an external ADB
       // assertion can verify that Android received the production share intent.
