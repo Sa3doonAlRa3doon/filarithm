@@ -30,8 +30,10 @@ void main() {
           .setMockMethodCallHandler(shareChannel, (call) async {
             if (call.method != 'shareWhatsApp') return false;
             shareRequested = true;
-            expect(call.arguments, isA<Map<Object?, Object?>>());
-            final arguments = call.arguments! as Map<Object?, Object?>;
+            expect(call.arguments, isA<Map>());
+            final arguments = Map<Object?, Object?>.from(
+              call.arguments! as Map,
+            );
             expect(arguments['filePath'], isA<String>());
             expect(arguments['text'], contains('AVX-'));
             return true;
