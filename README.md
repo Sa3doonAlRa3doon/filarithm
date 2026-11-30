@@ -2,7 +2,7 @@
 
 Filarithm is an offline-first 3D-print pricing, inventory, quoting, OCR, and model-inspection app for Android and Ubuntu. It turns slicer output into a defensible AED selling price without sending workshop or customer data to a server.
 
-Architecture and user journeys: [Filarithm — Architecture & User Flows](https://www.tldraw.com/f/LYFP9xgRyESMRUKMgwul1)
+Architecture and user journeys: [Filarithm — Architecture & User Flows](https://www.tldraw.com/f/TgssehJ8g_XKmpuVkhxSK)
 
 ## What works
 
