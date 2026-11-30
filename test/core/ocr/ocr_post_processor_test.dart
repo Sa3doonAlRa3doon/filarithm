@@ -36,4 +36,17 @@ Support 1h4m 7.5% 11.68 m 34.85 g
     expect(result.weightsMg, [524050]);
     expect(result.materials, hasLength(1));
   });
+
+  test('detects split Creality line-type headings from OCR blocks', () {
+    final result = processor.parse('''
+Printing Time:14h15m
+Filament WT:524.05 g
+Line Type
+Time Percent Length Weight
+Inner wall 2h36m 18.2% 39.59 m 118.09 g
+Outer wall 3h3m 21.5% 42.24 m 125.97 g
+''');
+
+    expect(result.weightsMg, [524050]);
+  });
 }

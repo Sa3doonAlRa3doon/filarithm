@@ -67,10 +67,16 @@ class OcrPostProcessor {
       r'\b(?:filament|weight|mass|material)\b[^\r\n\d]{0,24}(\d+(?:[.,]\d+)?)',
       caseSensitive: false,
     );
-    final isLineTypeBreakdown = lines.any((line) {
-      final lower = line.toLowerCase();
-      return lower.contains('line type') && lower.contains('weight');
-    });
+    final lowerLines = lines.map((line) => line.toLowerCase()).toList();
+    final isLineTypeBreakdown =
+        lowerLines.asMap().entries.any((entry) {
+          if (!entry.value.contains('line type')) return false;
+          // OCR can put the table title and column headings in separate blocks.
+          final following = lowerLines.skip(entry.key).take(4);
+          return following.any((line) => line.contains('weight'));
+        }) ||
+        RegExp(r'line\s*type[\s\S]{0,120}\bweight\b')
+            .hasMatch(normalizedText.toLowerCase());
     final totalWeightPattern = RegExp(
       r'\b(?:filament\s*(?:wt|weight|used|total)|total\s+filament|material\s+weight)\b[^\r\n\d]{0,32}(\d+(?:[.,]\d+)?)\s*(?:g|gram|grams)?\b',
       caseSensitive: false,
