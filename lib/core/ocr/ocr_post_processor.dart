@@ -50,21 +50,53 @@ class OcrPostProcessor {
   const OcrPostProcessor();
 
   OcrEstimate parse(String text, {List<String> sampledHexColors = const []}) {
-    final weights = <int>[];
-    for (final match in RegExp(
+    // Creality Print's Preview contains a total filament row followed by a
+    // Line Type table.  The table values are material-use contributions, not
+    // separate spools.  Treating every row as a tool would double-count the
+    // quote, so detect that layout and prefer its single total.
+    final normalizedText = text.replaceAllMapped(
+      RegExp(r'(?<=\d)\s+([.,])\s*(?=\d)'),
+      (match) => match.group(1)!,
+    );
+    final lines = normalizedText.split(RegExp(r'\r?\n'));
+    final withUnits = RegExp(
       r'(\d+(?:[.,]\d+)?)\s*(?:g|gram|grams)\b',
       caseSensitive: false,
-    ).allMatches(text)) {
-      final grams = double.tryParse(match.group(1)!.replaceAll(',', '.'));
-      if (grams != null && grams >= 0 && grams < 100000) {
-        weights.add((grams * 1000).round());
+    );
+    final labelledWithoutUnits = RegExp(
+      r'\b(?:filament|weight|mass|material)\b[^\r\n\d]{0,24}(\d+(?:[.,]\d+)?)',
+      caseSensitive: false,
+    );
+    final isLineTypeBreakdown = lines.any((line) {
+      final lower = line.toLowerCase();
+      return lower.contains('line type') && lower.contains('weight');
+    });
+    final totalWeightPattern = RegExp(
+      r'\b(?:filament\s*(?:wt|weight|used|total)|total\s+filament|material\s+weight)\b[^\r\n\d]{0,32}(\d+(?:[.,]\d+)?)\s*(?:g|gram|grams)?\b',
+      caseSensitive: false,
+    );
+    final weights = <int>[];
+    if (isLineTypeBreakdown) {
+      final total = totalWeightPattern.firstMatch(normalizedText);
+      if (total != null) _addWeight(weights, total.group(1));
+    } else {
+      for (final row in lines) {
+        final matches = withUnits.allMatches(row).toList();
+        if (matches.isNotEmpty) {
+          for (final match in matches) {
+            _addWeight(weights, match.group(1));
+          }
+        } else {
+          final match = labelledWithoutUnits.firstMatch(row);
+          if (match != null) _addWeight(weights, match.group(1));
+        }
       }
     }
 
     int? duration;
     String? durationProvenance;
     final human = RegExp(
-      r'(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:utes?)?)?)?\s*(?:(\d+)\s*s(?:ec(?:onds?)?)?)',
+      r'(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:utes?)?)?)?\s*(?:(\d+)\s*s(?:ec(?:onds?)?)?)?',
       caseSensitive: false,
     ).allMatches(text).where((match) => match.group(0)!.trim().isNotEmpty);
     for (final match in human) {
@@ -83,6 +115,10 @@ class OcrPostProcessor {
       duration = _clockSeconds(text);
       if (duration != null) durationProvenance = 'HH:MM:SS';
     }
+    if (duration == null) {
+      duration = _shortClockSeconds(text);
+      if (duration != null) durationProvenance = 'HH:MM';
+    }
 
     final materialTypes = RegExp(
       r'\b(PLA\+?|PETG|ABS|ASA|TPU|TPE|PA(?:6|12)?|NYLON|PC|PVA|HIPS)\b',
@@ -96,7 +132,11 @@ class OcrPostProcessor {
         .allMatches(text)
         .map((match) => match.group(0)!.toUpperCase())
         .toList();
-    final allHexColors = [...textHexColors, ...sampledHexColors];
+    // Line-type swatches describe wall/infill categories, not filament
+    // colors.  Do not silently assign one of those UI colors to the spool.
+    final allHexColors = isLineTypeBreakdown
+        ? textHexColors
+        : [...textHexColors, ...sampledHexColors];
     final materials = <OcrMaterialDetection>[
       for (var index = 0; index < weights.length; index++)
         OcrMaterialDetection(
@@ -137,11 +177,27 @@ class OcrPostProcessor {
     );
   }
 
+  void _addWeight(List<int> weights, String? rawValue) {
+    final grams = double.tryParse(rawValue?.replaceAll(',', '.') ?? '');
+    if (grams != null && grams >= 0 && grams < 100000) {
+      weights.add((grams * 1000).round());
+    }
+  }
+
   int? _clockSeconds(String text) {
     final match = RegExp(r'\b(\d{1,3}):(\d{2}):(\d{2})\b').firstMatch(text);
     if (match == null) return null;
     return int.parse(match.group(1)!) * 3600 +
         int.parse(match.group(2)!) * 60 +
         int.parse(match.group(3)!);
+  }
+
+  int? _shortClockSeconds(String text) {
+    final match = RegExp(r'\b(\d{1,3}):(\d{2})\b').firstMatch(text);
+    if (match == null) return null;
+    final hoursOrMinutes = int.parse(match.group(1)!);
+    final minutesOrSeconds = int.parse(match.group(2)!);
+    if (minutesOrSeconds > 59) return null;
+    return hoursOrMinutes * 60 + minutesOrSeconds;
   }
 }

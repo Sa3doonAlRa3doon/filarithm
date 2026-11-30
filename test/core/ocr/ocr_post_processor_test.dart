@@ -19,4 +19,21 @@ void main() {
     expect(result.weightsMg, isEmpty);
     expect(result.needsConfirmation, isTrue);
   });
+
+  test('treats Creality line-type table as one total filament estimate', () {
+    final result = processor.parse('''
+G-code Preview
+Printing Time:14h15m Filament WT:524.05 g
+Filament Length:175.71 m Filament Cost:10.48
+Line Type Time Percent Length Weight
+Inner wall 2h36m 18.2% 39.59 m 118.09 g
+Outer wall 3h3m 21.5% 42.24 m 125.97 g
+Sparse infill 2h58m 20.8% 53.95 m 160.91 g
+Support 1h4m 7.5% 11.68 m 34.85 g
+''');
+
+    expect(result.durationSeconds, 14 * 3600 + 15 * 60);
+    expect(result.weightsMg, [524050]);
+    expect(result.materials, hasLength(1));
+  });
 }
