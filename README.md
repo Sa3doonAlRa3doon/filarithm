@@ -4,6 +4,8 @@ Filarithm is an offline-first 3D-print pricing, inventory, quoting, OCR, and mod
 
 Architecture and user journeys: [Filarithm — Architecture & User Flows](https://www.tldraw.com/f/TgssehJ8g_XKmpuVkhxSK)
 
+The canonical implementation backlog is the [Filarithm v1.0 Production milestone](https://github.com/Sa3doonAlRa3doon/filarithm/milestone/2), with epics for [slicer imports](https://github.com/Sa3doonAlRa3doon/filarithm/issues/6), [pricing and inventory](https://github.com/Sa3doonAlRa3doon/filarithm/issues/7), [offline OCR](https://github.com/Sa3doonAlRa3doon/filarithm/issues/8), and [PDF, sharing, and release CI](https://github.com/Sa3doonAlRa3doon/filarithm/issues/9).
+
 ## What works
 
 - Android camera/image OCR with the bundled Google ML Kit Latin model.
