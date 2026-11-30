@@ -83,7 +83,9 @@ class _ScannerPageState extends State<ScannerPage> {
           style: const TextStyle(color: Colors.white70),
         ),
         const SizedBox(height: 22),
-        if (Platform.isAndroid && widget.active && _camera?.value.isInitialized == true)
+        if (Platform.isAndroid &&
+            widget.active &&
+            _camera?.value.isInitialized == true)
           ClipRRect(
             borderRadius: BorderRadius.circular(18),
             child: AspectRatio(
@@ -161,13 +163,17 @@ class _ScannerPageState extends State<ScannerPage> {
           spacing: 12,
           runSpacing: 12,
           children: [
-            if (Platform.isAndroid && widget.active && _camera?.value.isInitialized == true)
+            if (Platform.isAndroid &&
+                widget.active &&
+                _camera?.value.isInitialized == true)
               FilledButton.icon(
                 onPressed: _busy ? null : _capture,
                 icon: const Icon(Icons.camera_alt),
                 label: const Text('Capture result'),
               ),
-            if (Platform.isAndroid && widget.active && _camera?.value.isInitialized != true)
+            if (Platform.isAndroid &&
+                widget.active &&
+                _camera?.value.isInitialized != true)
               OutlinedButton.icon(
                 onPressed: _busy ? null : _initializeCamera,
                 icon: const Icon(Icons.refresh),
