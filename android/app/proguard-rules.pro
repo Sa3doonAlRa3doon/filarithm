@@ -15,6 +15,9 @@
 # in release builds so Huawei devices do not fail during processImage().
 -keep class com.google_mlkit_text_recognition.** { *; }
 -keep class com.google_mlkit_commons.** { *; }
+-keep class com.google.mlkit.common.** { *; }
+-keep class com.google.mlkit.common.internal.** { *; }
+-keep class com.google.mlkit.common.sdkinternal.** { *; }
 -keep class com.google.mlkit.vision.common.** { *; }
 -keep class com.google.mlkit.vision.text.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_common.** { *; }
