@@ -35,6 +35,7 @@ Support 1h4m 7.5% 11.68 m 34.85 g
     expect(result.durationSeconds, 14 * 3600 + 15 * 60);
     expect(result.weightsMg, [524050]);
     expect(result.materials, hasLength(1));
+    expect(result.materials.single.provenance, 'creality preview total');
   });
 
   test('detects split Creality line-type headings from OCR blocks', () {

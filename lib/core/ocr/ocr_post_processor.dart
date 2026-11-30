@@ -163,6 +163,8 @@ class OcrPostProcessor {
               ? 'ocr hex text'
               : index < allHexColors.length
               ? 'sampled image swatch'
+              : isLineTypeBreakdown && weights.length == 1
+              ? 'creality preview total'
               : 'ocr weight only',
         ),
     ];

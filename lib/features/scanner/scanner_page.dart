@@ -483,7 +483,9 @@ class _ResultCardState extends State<_ResultCard> {
                         decimal: true,
                       ),
                       decoration: InputDecoration(
-                        labelText: 'Tool ${index + 1} filament',
+                        labelText: _isCrealityTotal(index)
+                            ? 'Total filament'
+                            : 'Tool ${index + 1} filament',
                         suffixText: 'g',
                       ),
                     ),
@@ -502,6 +504,11 @@ class _ResultCardState extends State<_ResultCard> {
               ),
               const SizedBox(height: 12),
             ],
+            if (_hasCrealityTotal)
+              const Text(
+                'Creality Line Type rows detected: the total above is used once; row weights are not separate spools.',
+                style: TextStyle(color: Colors.white70),
+              ),
             if (_weights.isEmpty)
               const Text(
                 'No filament weight was recognized. Scan again or use manual entry.',
@@ -565,4 +572,12 @@ class _ResultCardState extends State<_ResultCard> {
     setState(() => _validation = null);
     widget.onConfirmed();
   }
+
+  bool _isCrealityTotal(int index) =>
+      index < widget.estimate.materials.length &&
+      widget.estimate.materials[index].provenance == 'creality preview total';
+
+  bool get _hasCrealityTotal => widget.estimate.materials.any(
+    (material) => material.provenance == 'creality preview total',
+  );
 }
