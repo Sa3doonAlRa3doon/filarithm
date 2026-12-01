@@ -43,6 +43,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
   final _shipping = TextEditingController();
   final _customerName = TextEditingController();
   final _turnaround = TextEditingController();
+  final List<_ExtraDraft> _extraDrafts = [];
   ParsedPrintProject? _imported;
   final Map<String, bool> _plateSelected = {};
   final Map<String, int> _plateRuns = {};
@@ -91,6 +92,9 @@ class _CalculatorPageState extends State<CalculatorPage> {
       _turnaround,
     ]) {
       controller.dispose();
+    }
+    for (final extra in _extraDrafts) {
+      extra.dispose();
     }
     super.dispose();
   }
@@ -283,6 +287,31 @@ class _CalculatorPageState extends State<CalculatorPage> {
                 ],
               ),
             ],
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Text(
+                  'Extras & hardware',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() => _extraDrafts.add(_ExtraDraft()));
+                    _calculate();
+                  },
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add extra'),
+                ),
+              ],
+            ),
+            if (_extraDrafts.isEmpty)
+              const Text(
+                'Add inserts, magnets, screws, sanding, or other non-printed costs.',
+                style: TextStyle(color: Colors.white60),
+              ),
+            for (var index = 0; index < _extraDrafts.length; index++)
+              _buildExtraRow(index),
             const SizedBox(height: 16),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
@@ -422,9 +451,20 @@ class _CalculatorPageState extends State<CalculatorPage> {
             _row('Electricity', result.electricityMicros),
             _row('Machine', result.machineMicros),
             _row('Failure allowance', result.failureReserveMicros),
-            _row('Labour & extras', result.laborMicros + result.extrasMicros),
+            _row('Labour', result.laborMicros),
+            _row('Extras & hardware', result.extrasMicros),
+            _row('Packaging', result.packagingMicros),
+            _row('Shipping', result.shippingMicros),
             _row('Total cost', result.totalCostMicros, strong: true),
             const Divider(height: 28),
+            _row('Pre-tax price', result.preTaxPriceMicros),
+            _row('Marketplace fees', result.platformFeeMicros),
+            _row('Tax / VAT', result.taxMicros),
+            _row(
+              'Effective margin',
+              result.effectiveMarginBasisPoints,
+              suffix: '${(result.effectiveMarginBasisPoints / 100).toStringAsFixed(1)}%',
+            ),
             _row(
               'Net profit',
               result.netProfitMicros,
@@ -433,6 +473,11 @@ class _CalculatorPageState extends State<CalculatorPage> {
             ),
             Text(
               '${result.finishedUnits} units · ${(result.totalDurationSeconds / 3600).toStringAsFixed(1)} printer-hours',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white60),
+            ),
+            Text(
+              'Profit per printer-hour: ${_money(result.profitPerPrinterHourMicros)} AED',
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white60),
             ),
@@ -501,6 +546,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
     int micros, {
     bool strong = false,
     bool positive = false,
+    String? suffix,
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
@@ -515,7 +561,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
             ),
           ),
           Text(
-            '${_money(micros)} AED',
+            suffix ?? '${_money(micros)} AED',
             style: TextStyle(
               fontWeight: strong ? FontWeight.w800 : FontWeight.w400,
               color: positive ? const Color(0xFF27D3C2) : null,
@@ -525,6 +571,89 @@ class _CalculatorPageState extends State<CalculatorPage> {
       ),
     );
   }
+
+  Widget _buildExtraRow(int index) {
+    final extra = _extraDrafts[index];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+            width: 220,
+            child: TextField(
+              controller: extra.name,
+              decoration: const InputDecoration(labelText: 'Name'),
+              onChanged: (_) => _calculate(),
+            ),
+          ),
+          SizedBox(
+            width: 140,
+            child: TextField(
+              controller: extra.cost,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Cost',
+                suffixText: 'AED',
+              ),
+              onChanged: (_) => _calculate(),
+            ),
+          ),
+          SizedBox(
+            width: 140,
+            child: TextField(
+              controller: extra.laborMinutes,
+              keyboardType: const TextInputType.numberWithOptions(decimal: false),
+              decoration: const InputDecoration(
+                labelText: 'Labour',
+                suffixText: 'min',
+              ),
+              onChanged: (_) => _calculate(),
+            ),
+          ),
+          SizedBox(
+            width: 175,
+            child: DropdownButtonFormField<CostScope>(
+              initialValue: extra.scope,
+              decoration: const InputDecoration(labelText: 'Applies per'),
+              items: CostScope.values
+                  .map(
+                    (scope) => DropdownMenuItem(
+                      value: scope,
+                      child: Text(_scopeLabel(scope)),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                if (value == null) return;
+                setState(() => extra.scope = value);
+                _calculate();
+              },
+            ),
+          ),
+          IconButton(
+            tooltip: 'Remove extra',
+            onPressed: () {
+              setState(() {
+                final removed = _extraDrafts.removeAt(index);
+                removed.dispose();
+              });
+              _calculate();
+            },
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _scopeLabel(CostScope scope) => switch (scope) {
+    CostScope.order => 'Order',
+    CostScope.plateRun => 'Plate run',
+    CostScope.finishedUnit => 'Finished unit',
+  };
 
   Future<void> _importFile() async {
     try {
@@ -641,12 +770,22 @@ class _CalculatorPageState extends State<CalculatorPage> {
       final revisionId = const Uuid().v4();
       final jobId = const Uuid().v4();
       final project = _mappedProject();
+      final extras = _pricingExtras();
       final snapshot = jsonEncode({
         'schemaVersion': 1,
         'quoteNumber': quoteNumber,
         'customerName': _requiredText(_customerName.text, 'Customer name'),
         'turnaround': _requiredText(_turnaround.text, 'Turnaround'),
         'project': project.toJson(),
+        'extras': [
+          for (final extra in extras)
+            {
+              'name': extra.name,
+              'unitCostMicros': extra.unitCostMicros,
+              'laborMinutes': extra.laborMinutes,
+              'scope': extra.scope.name,
+            },
+        ],
         'rates': {
           'spoolPriceMicrosByTool': _imported == null
               ? {'0': _aed(_spoolPrice.text)}
@@ -754,6 +893,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
           );
         }
       }
+      final extras = _pricingExtras();
       final result = const PricingEngine().calculate(
         PricingInput(
           project: project,
@@ -813,6 +953,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
             'Order packaging',
           ),
           shippingMicros: _aedRequired(_shipping.text, 'Shipping'),
+          extras: extras,
         ),
       );
       if (mounted) {
@@ -829,6 +970,31 @@ class _CalculatorPageState extends State<CalculatorPage> {
         });
       }
     }
+  }
+
+  List<ExtraCost> _pricingExtras() {
+    final extras = <ExtraCost>[];
+    for (final draft in _extraDrafts) {
+      final name = draft.name.text.trim();
+      final cost = _optionalNumber(draft.cost.text, '${name.isEmpty ? 'Extra' : name} cost');
+      final labor = _optionalNumber(
+        draft.laborMinutes.text,
+        '${name.isEmpty ? 'Extra' : name} labour',
+      );
+      if (name.isEmpty && cost == 0 && labor == 0) continue;
+      if (name.isEmpty) {
+        throw const FormatException('Every extra needs a name.');
+      }
+      extras.add(
+        ExtraCost(
+          name: name,
+          unitCostMicros: (cost * 1000000).round(),
+          laborMinutes: labor.round(),
+          scope: draft.scope,
+        ),
+      );
+    }
+    return extras;
   }
 
   ParsedPrintProject _mappedProject() {
@@ -900,6 +1066,16 @@ class _CalculatorPageState extends State<CalculatorPage> {
     return parsed;
   }
 
+  double _optionalNumber(String value, String label) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return 0;
+    final parsed = double.tryParse(trimmed);
+    if (parsed == null || parsed < 0) {
+      throw FormatException('$label must be a non-negative number.');
+    }
+    return parsed;
+  }
+
   String _requiredText(String value, String label) {
     final trimmed = value.trim();
     if (trimmed.isEmpty) throw FormatException('$label is required.');
@@ -908,6 +1084,19 @@ class _CalculatorPageState extends State<CalculatorPage> {
 
   double _number(String value) => double.tryParse(value.trim()) ?? 0;
   String _money(int micros) => (micros / 1000000).toStringAsFixed(2);
+}
+
+class _ExtraDraft {
+  final name = TextEditingController();
+  final cost = TextEditingController();
+  final laborMinutes = TextEditingController();
+  CostScope scope = CostScope.order;
+
+  void dispose() {
+    name.dispose();
+    cost.dispose();
+    laborMinutes.dispose();
+  }
 }
 
 class _ImportSummary extends StatelessWidget {
