@@ -25,14 +25,22 @@ class UpdatePlatformBridge {
         r'^VERSION_ID="?([^"\r\n]+)"?',
         multiLine: true,
       ).firstMatch(osRelease)?.group(1);
-      return switch (version) {
-        '22.04' => UpdateTarget.ubuntu2204,
-        '24.04' => UpdateTarget.ubuntu2404,
-        '26.04' => UpdateTarget.ubuntu2604,
-        _ => UpdateTarget.unsupported,
-      };
+      return linuxTargetForVersion(version);
     }
     if (Platform.isWindows) return UpdateTarget.windows;
+    return UpdateTarget.unsupported;
+  }
+
+  /// Maps Ubuntu point releases to the nearest supported LTS package line.
+  ///
+  /// Ubuntu desktop upgrades such as 24.10 keep the same ABI family as the
+  /// 24.04 package, so exact VERSION_ID matching would incorrectly disable
+  /// updates on otherwise supported installations.
+  static UpdateTarget linuxTargetForVersion(String? version) {
+    final normalized = version?.trim() ?? '';
+    if (normalized.startsWith('22.')) return UpdateTarget.ubuntu2204;
+    if (normalized.startsWith('24.')) return UpdateTarget.ubuntu2404;
+    if (normalized.startsWith('26.')) return UpdateTarget.ubuntu2604;
     return UpdateTarget.unsupported;
   }
 

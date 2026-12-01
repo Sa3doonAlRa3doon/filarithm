@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:filarithm/core/update/app_update_service.dart';
+import 'package:filarithm/core/update/update_platform_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -47,6 +48,21 @@ void main() {
       target: UpdateTarget.windows,
     );
     expect(release.asset?.name, 'filarithm-1.2.0-windows-x64.zip');
+  });
+
+  test('maps Ubuntu point releases to their supported package line', () {
+    expect(
+      UpdatePlatformBridge.linuxTargetForVersion('24.10'),
+      UpdateTarget.ubuntu2404,
+    );
+    expect(
+      UpdatePlatformBridge.linuxTargetForVersion('22.04'),
+      UpdateTarget.ubuntu2204,
+    );
+    expect(
+      UpdatePlatformBridge.linuxTargetForVersion('25.04'),
+      UpdateTarget.unsupported,
+    );
   });
 
   test('parses release checksum files by exact asset name', () {

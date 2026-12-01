@@ -409,11 +409,19 @@ class _SettingsPageState extends State<SettingsPage> {
               : 'Allow Filarithm to install updates on the Android screen, return here, then tap Continue Android installation. Your downloaded APK remains in the private cache.';
         });
       } else {
-        await OpenFilex.open(packageFile.path);
+        final openResult = await OpenFilex.open(packageFile.path);
         if (!mounted) return;
-        setState(() {
-          _updateMessage = 'The Ubuntu package installer was opened. Upgrading the package does not remove data stored in your home directory.';
-        });
+        if (Platform.isWindows) {
+          setState(() {
+            _updateMessage = openResult.type == ResultType.done
+                ? 'The verified Windows bundle was downloaded. Extract the ZIP, then run filarithm.exe from the extracted folder.'
+                : 'The verified Windows bundle was downloaded to ${packageFile.path}. Extract it, then run filarithm.exe.';
+          });
+        } else {
+          setState(() {
+            _updateMessage = 'The Ubuntu package installer was opened. Upgrading the package does not remove data stored in your home directory.';
+          });
+        }
       }
     });
   }

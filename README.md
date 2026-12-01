@@ -86,6 +86,8 @@ sudo apt install tesseract-ocr tesseract-ocr-eng
 
 Windows desktop OCR requires a local Tesseract installation. Put `tesseract.exe` on `PATH`, or set `FILARITHM_TESSERACT_PATH` to its full path before launching Filarithm. Windows release bundles are published as `filarithm-VERSION-windows-x64.zip` on the GitHub Releases page.
 
+On Windows, the repository includes `scripts/install_windows_ocr.ps1` for a one-time setup. Run it from an elevated PowerShell prompt; it installs Tesseract through `winget` when available and verifies that the executable can be found. If `winget` is unavailable, install Tesseract manually and set `FILARITHM_TESSERACT_PATH`.
+
 Create `.deb` and `.tar.gz` artifacts after the Linux build:
 
 ```bash
