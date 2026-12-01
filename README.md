@@ -10,7 +10,8 @@ The canonical implementation backlog is the [Filarithm v1.0 Production milestone
 
 - Android camera/image OCR with the bundled Google ML Kit Latin model.
 - Ubuntu image OCR through local `tesseract-ocr` with grayscale and contrast normalization.
-- Windows screenshot/clipboard/drag-and-drop OCR through local Tesseract with the same preprocessing pipeline.
+- Windows screenshot/clipboard/drag-and-drop OCR through local Tesseract with the same preprocessing pipeline, plus a temporary screen-region selector that returns to Filarithm without keeping a permanent screenshot.
+- Ubuntu screenshot, clipboard, drag-and-drop, and screen-region OCR through local Tesseract; capture files remain in the system temporary directory and are deleted after processing.
 - Bounded `.gcode`, `.3mf`, and `.gcode.3mf` parsing for Creality Print, OrcaSlicer, Bambu Studio, PrusaSlicer, and Cura metadata.
 - Multi-plate time and multi-tool material estimates, Cura length-to-weight conversion, and explicit partial-format warnings.
 - Integer-only money, mass, duration, percentage, VAT, marketplace fee, minimum-order, and target-margin calculations.
