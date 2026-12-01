@@ -65,4 +65,20 @@ Travel 2h10m 15.2%
     expect(result.durationProvenance, 'printing time headline');
     expect(result.weightsMg, [524050]);
   });
+
+  test('recognizes Creality rows when OCR drops the line-type heading', () {
+    const text = '''
+Printing Time: 14h15m
+Filament Wt: 524.05 g
+Inner wall 118.09 g
+Outer wall 125.97 g
+Sparse infill 160.91 g
+Support 34.85 g
+''';
+
+    final result = const OcrPostProcessor().parse(text);
+
+    expect(result.weightsMg, [524050]);
+    expect(result.materials.single.provenance, 'creality preview total');
+  });
 }

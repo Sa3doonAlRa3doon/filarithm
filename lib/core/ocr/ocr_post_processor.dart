@@ -68,7 +68,12 @@ class OcrPostProcessor {
       caseSensitive: false,
     );
     final lowerLines = lines.map((line) => line.toLowerCase()).toList();
+    final hasCrealityLineTypeRows = RegExp(
+      r'\b(?:inner\s+wall|outer\s+wall|overhang\s+wall|sparse\s+infill|internal\s+solid\s+infill|top\s+surface|bottom\s+surface|support(?:\s+interface)?|internal\s+bridge|gap\s+infill|travel|retract|unretract)\b',
+      caseSensitive: false,
+    ).hasMatch(normalizedText);
     final isLineTypeBreakdown =
+        hasCrealityLineTypeRows ||
         lowerLines.asMap().entries.any((entry) {
           if (!entry.value.contains('line type')) return false;
           // OCR can put the table title and column headings in separate blocks.
