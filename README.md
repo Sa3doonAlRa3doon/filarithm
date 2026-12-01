@@ -58,6 +58,20 @@ For a manual ADB inspection of the Android chooser, add
 `--dart-define=FILARITHM_SHARE_PROBE_SECONDS=45`. The x64-only flag affects
 debug integration APK packaging only; mobile release APKs remain ARMv7/ARM64.
 
+### Huawei 1.0.7 test runbook
+
+1. On the phone, enable **USB debugging** and **Allow ADB debugging in charge only mode**, reconnect with **File transfer**, unlock the phone, and accept the RSA prompt.
+2. Confirm the device appears with `adb devices`, then install the matching APK from the [1.0.7 release](https://github.com/Sa3doonAlRa3doon/filarithm/releases/tag/1.0.7):
+
+```powershell
+adb install -r filarithm-1.0.7-mobile-arm64-armv7.apk
+adb shell am start -n ae.aveonex.filarithm/.MainActivity
+```
+
+3. Open **Scan → Choose image**, select the Creality Preview screenshot, and confirm `14h15m` and `524.05 g`. The confirmation should show one **Total filament** value and explain that Line Type row weights are not separate spools.
+
+The update preserves the existing app-private database because the Huawei test APK uses the same certificate as the installed test build. Do not attempt to bypass the lock screen; the user must unlock and approve the installer.
+
 Android release signing reads `android/key.properties`; if it is absent, local release builds use the Android debug key for development only. Tagged GitHub releases require the signing secrets documented in the workflow. The release workflow derives `versionName` from the Git tag, assigns a monotonically increasing workflow run number as `versionCode`, and publishes `SHA256SUMS.txt` beside the APK/AAB artifacts so the in-app updater can reject unverified files.
 
 AR requires an ARCore-capable Android device. VR requires a gyroscope-equipped Android phone and a phone headset. Standard Android gamepads are supported; full tracked OpenXR hand-controller runtimes are not bundled in v1.0. Both immersive features expose an explicit unsupported-device result rather than presenting a simulated success state.
