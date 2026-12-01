@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
@@ -192,6 +193,12 @@ class _ScannerPageState extends State<ScannerPage> {
                 icon: const Icon(Icons.content_paste),
                 label: const Text('Paste clipboard image'),
               ),
+            if (_isDesktopOcrPlatform)
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _captureScreenRegion,
+                icon: const Icon(Icons.select_all),
+                label: const Text('Select screen region'),
+              ),
             if (_busy) const CircularProgressIndicator(),
           ],
         ),
@@ -306,22 +313,184 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   Future<void> _pasteImage() async {
-    final bytes = await Pasteboard.image;
-    if (bytes == null || bytes.isEmpty) {
-      if (mounted) {
-        setState(() => _error = 'The clipboard does not contain an image.');
-      }
-      return;
-    }
     final temporary = File(
       '${Directory.systemTemp.path}${Platform.pathSeparator}filarithm_clipboard_${DateTime.now().microsecondsSinceEpoch}.png',
     );
-    await temporary.writeAsBytes(bytes, flush: true);
     try {
+      if (Platform.isWindows) {
+        if (!await _saveWindowsClipboardImage(temporary.path)) {
+          if (mounted) {
+            setState(() => _error = 'The clipboard does not contain an image.');
+          }
+          return;
+        }
+      } else {
+        final bytes = await Pasteboard.image;
+        if (bytes == null || bytes.isEmpty) {
+          if (mounted) {
+            setState(() => _error = 'The clipboard does not contain an image.');
+          }
+          return;
+        }
+        await temporary.writeAsBytes(bytes, flush: true);
+      }
       await _process(temporary.path);
     } finally {
       if (await temporary.exists()) await temporary.delete();
     }
+  }
+
+  Future<void> _captureScreenRegion() async {
+    final temporary = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}filarithm_region_${DateTime.now().microsecondsSinceEpoch}.png',
+    );
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (Platform.isWindows) {
+        if (!await _captureWindowsRegion(temporary.path)) {
+          if (mounted) {
+            setState(
+              () =>
+                  _error = 'Screen selection was canceled or copied no image.',
+            );
+          }
+          return;
+        }
+      } else {
+        await _captureLinuxRegion(temporary.path);
+      }
+      await _process(temporary.path);
+    } catch (error) {
+      if (mounted) setState(() => _error = 'Screen capture failed: $error');
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<bool> _saveWindowsClipboardImage(
+    String outputPath, {
+    bool wait = false,
+  }) async {
+    final escapedPath = outputPath.replaceAll("'", "''");
+    final script =
+        '''
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+\$output = '$escapedPath'
+\$deadline = [DateTime]::UtcNow.AddSeconds(${wait ? 30 : 0})
+do {
+  \$image = [System.Windows.Forms.Clipboard]::GetImage()
+  if (\$null -ne \$image) {
+    try {
+      \$image.Save(\$output, [System.Drawing.Imaging.ImageFormat]::Png)
+      exit 0
+    } finally {
+      \$image.Dispose()
+    }
+  }
+  if (-not $wait) { break }
+  Start-Sleep -Milliseconds 200
+} while ([DateTime]::UtcNow -lt \$deadline)
+exit 4
+''';
+    final encoded = base64Encode(utf8.encode(script));
+    try {
+      final result = await Process.run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-STA',
+        '-EncodedCommand',
+        encoded,
+      ]);
+      return result.exitCode == 0 && await File(outputPath).exists();
+    } on ProcessException {
+      return false;
+    }
+  }
+
+  Future<bool> _captureWindowsRegion(String outputPath) async {
+    final escapedPath = outputPath.replaceAll("'", "''");
+    final script =
+        '''
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class FilarithmWindow {
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+"@
+\$output = '$escapedPath'
+\$owner = Get-Process -Id $pid
+\$handle = \$owner.MainWindowHandle
+[FilarithmWindow]::ShowWindowAsync(\$handle, 6) | Out-Null
+Start-Sleep -Milliseconds 350
+Start-Process 'ms-screenclip:'
+\$deadline = [DateTime]::UtcNow.AddSeconds(30)
+do {
+  \$image = [System.Windows.Forms.Clipboard]::GetImage()
+  if (\$null -ne \$image) {
+    try {
+      \$image.Save(\$output, [System.Drawing.Imaging.ImageFormat]::Png)
+      [FilarithmWindow]::ShowWindowAsync(\$handle, 9) | Out-Null
+      [FilarithmWindow]::SetForegroundWindow(\$handle) | Out-Null
+      exit 0
+    } finally {
+      \$image.Dispose()
+    }
+  }
+  Start-Sleep -Milliseconds 200
+} while ([DateTime]::UtcNow -lt \$deadline)
+[FilarithmWindow]::ShowWindowAsync(\$handle, 9) | Out-Null
+[FilarithmWindow]::SetForegroundWindow(\$handle) | Out-Null
+exit 4
+''';
+    final encoded = base64Encode(utf8.encode(script));
+    try {
+      final existing = File(outputPath);
+      if (await existing.exists()) await existing.delete();
+      await Process.start('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-STA',
+        '-EncodedCommand',
+        encoded,
+      ], mode: ProcessStartMode.detached);
+      final deadline = DateTime.now().add(const Duration(seconds: 35));
+      while (DateTime.now().isBefore(deadline)) {
+        if (await File(outputPath).exists()) return true;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      return false;
+    } on ProcessException {
+      return false;
+    }
+  }
+
+  Future<void> _captureLinuxRegion(String outputPath) async {
+    const candidates = [
+      ('gnome-screenshot', ['-a', '-f']),
+      ('spectacle', ['-r', '-o']),
+      ('import', <String>[]),
+    ];
+    for (final candidate in candidates) {
+      try {
+        final arguments = [...candidate.$2, outputPath];
+        final result = await Process.run(candidate.$1, arguments);
+        if (result.exitCode == 0 && await File(outputPath).exists()) return;
+      } on ProcessException {
+        // Try the next desktop capture utility.
+      }
+    }
+    throw StateError(
+      'Ubuntu screen selection needs gnome-screenshot, spectacle, or ImageMagick (import).',
+    );
   }
 
   Future<void> _process(String path) async {
