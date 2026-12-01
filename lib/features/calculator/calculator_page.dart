@@ -451,7 +451,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
               icon: const Icon(Icons.picture_as_pdf_outlined),
               label: const Text('Share PDF / WhatsApp'),
             ),
-            if (Platform.isLinux) ...[
+            if (Platform.isLinux || Platform.isWindows) ...[
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,

@@ -10,6 +10,7 @@ enum UpdateTarget {
   ubuntu2204,
   ubuntu2404,
   ubuntu2604,
+  windows,
   unsupported,
 }
 
@@ -310,6 +311,11 @@ class AppUpdateService {
       ),
       UpdateTarget.ubuntu2604 => firstWhere(
         (asset) => has(asset, 'ubuntu-26.04') && has(asset, '_amd64.deb'),
+      ),
+      UpdateTarget.windows => firstWhere(
+        (asset) =>
+            asset.name.toLowerCase().endsWith('.zip') &&
+            has(asset, 'windows-x64'),
       ),
       UpdateTarget.unsupported => null,
     };

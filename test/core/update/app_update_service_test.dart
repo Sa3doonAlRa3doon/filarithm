@@ -40,6 +40,15 @@ void main() {
     );
   });
 
+  test('selects the Windows desktop bundle', () {
+    final release = service.parseRelease(
+      _releasePayload(),
+      currentVersion: '1.0.0',
+      target: UpdateTarget.windows,
+    );
+    expect(release.asset?.name, 'filarithm-1.2.0-windows-x64.zip');
+  });
+
   test('parses release checksum files by exact asset name', () {
     final checksum = AppUpdateService.checksumForAsset(
       '${'b' * 64}  first.apk\n${'c' * 64} *second.apk\n',
@@ -186,6 +195,12 @@ Map<String, dynamic> _releasePayload() => {
       'browser_download_url': 'https://example.invalid/filarithm.deb',
       'size': 400,
       'digest': 'sha256:${'d' * 64}',
+    },
+    {
+      'name': 'filarithm-1.2.0-windows-x64.zip',
+      'browser_download_url': 'https://example.invalid/filarithm-windows.zip',
+      'size': 500,
+      'digest': 'sha256:${'e' * 64}',
     },
   ],
 };

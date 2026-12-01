@@ -54,9 +54,9 @@ class OfflineOcrService {
     String inputPath, {
     OcrPreprocessOptions options = const OcrPreprocessOptions(),
   }) async {
-    if (!Platform.isAndroid && !Platform.isLinux) {
+    if (!Platform.isAndroid && !Platform.isLinux && !Platform.isWindows) {
       throw UnsupportedError(
-        'Offline OCR is available on Android and Ubuntu Linux.',
+        'Offline OCR is available on Android, Ubuntu Linux, and Windows.',
       );
     }
     final prepared = await _prepare(inputPath, options);
@@ -86,7 +86,8 @@ class OfflineOcrService {
   }
 
   Future<String> _tesseract(String inputPath) async {
-    final result = await Process.run('tesseract', [
+    final executable = await _tesseractExecutable();
+    final result = await Process.run(executable, [
       inputPath,
       'stdout',
       '-l',
@@ -96,13 +97,30 @@ class OfflineOcrService {
     ]);
     if (result.exitCode != 0) {
       throw ProcessException(
-        'tesseract',
+        executable,
         const [],
         result.stderr.toString().trim(),
         result.exitCode,
       );
     }
     return result.stdout.toString();
+  }
+
+  Future<String> _tesseractExecutable() async {
+    final configured = Platform.environment['FILARITHM_TESSERACT_PATH'];
+    if (configured != null && configured.trim().isNotEmpty) {
+      return configured.trim();
+    }
+    if (!Platform.isWindows) return 'tesseract';
+
+    const candidates = [
+      r'C:\Program Files\Tesseract-OCR\tesseract.exe',
+      r'C:\Program Files (x86)\Tesseract-OCR\tesseract.exe',
+    ];
+    for (final candidate in candidates) {
+      if (await File(candidate).exists()) return candidate;
+    }
+    return 'tesseract.exe';
   }
 
   Future<_PreparedOcrImage> _prepare(

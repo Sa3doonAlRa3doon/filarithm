@@ -247,7 +247,7 @@ class _SettingsPageState extends State<SettingsPage> {
             if (target == UpdateTarget.unsupported) ...[
               const SizedBox(height: 10),
               const Text(
-                'Automatic package selection is unavailable on this development ABI or unsupported Linux release. The GitHub release page can still be opened manually.',
+                'Automatic package selection is unavailable on this development ABI or unsupported desktop release. The GitHub release page can still be opened manually.',
               ),
             ],
             const SizedBox(height: 12),
@@ -301,7 +301,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         ? 'Continue Android installation'
                         : Platform.isAndroid
                         ? 'Download and install'
-                        : 'Download Ubuntu package',
+                        : 'Download desktop package',
                   ),
                 ),
               ],
@@ -386,7 +386,7 @@ class _SettingsPageState extends State<SettingsPage> {
         }
       } else if (Platform.isAndroid) {
         packageFile = await _downloadUpdateToAndroidCache(asset);
-      } else if (Platform.isLinux) {
+      } else if (Platform.isLinux || Platform.isWindows) {
         final location = await getSaveLocation(suggestedName: asset.name);
         if (location == null) {
           if (mounted) setState(() => _updateMessage = 'Update canceled.');

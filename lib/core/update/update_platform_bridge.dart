@@ -32,6 +32,7 @@ class UpdatePlatformBridge {
         _ => UpdateTarget.unsupported,
       };
     }
+    if (Platform.isWindows) return UpdateTarget.windows;
     return UpdateTarget.unsupported;
   }
 

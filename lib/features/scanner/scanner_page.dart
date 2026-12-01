@@ -19,6 +19,8 @@ class ScannerPage extends StatefulWidget {
   State<ScannerPage> createState() => _ScannerPageState();
 }
 
+bool get _isDesktopOcrPlatform => Platform.isLinux || Platform.isWindows;
+
 class _ScannerPageState extends State<ScannerPage> {
   final _service = const OfflineOcrService();
   final _postProcessor = const OcrPostProcessor();
@@ -184,7 +186,7 @@ class _ScannerPageState extends State<ScannerPage> {
               icon: const Icon(Icons.add_photo_alternate_outlined),
               label: const Text('Choose image'),
             ),
-            if (Platform.isLinux)
+            if (_isDesktopOcrPlatform)
               OutlinedButton.icon(
                 onPressed: _busy ? null : _pasteImage,
                 icon: const Icon(Icons.content_paste),
@@ -215,7 +217,7 @@ class _ScannerPageState extends State<ScannerPage> {
         ],
       ],
     );
-    if (!Platform.isLinux) return content;
+    if (!_isDesktopOcrPlatform) return content;
     return DropTarget(
       onDragDone: (detail) async {
         if (detail.files.isNotEmpty) await _process(detail.files.first.path);

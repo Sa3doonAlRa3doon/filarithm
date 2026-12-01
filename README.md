@@ -1,6 +1,6 @@
 # Filarithm by AVEONEX
 
-Filarithm is an offline-first 3D-print pricing, inventory, quoting, OCR, and model-inspection app for Android and Ubuntu. It turns slicer output into a defensible AED selling price without sending workshop or customer data to a server.
+Filarithm is an offline-first 3D-print pricing, inventory, quoting, OCR, and model-inspection app for Android, Ubuntu, and Windows. It turns slicer output into a defensible AED selling price without sending workshop or customer data to a server.
 
 Architecture and user journeys: [Filarithm — Architecture & User Flows](https://www.tldraw.com/f/TgssehJ8g_XKmpuVkhxSK)
 
@@ -10,6 +10,7 @@ The canonical implementation backlog is the [Filarithm v1.0 Production milestone
 
 - Android camera/image OCR with the bundled Google ML Kit Latin model.
 - Ubuntu image OCR through local `tesseract-ocr` with grayscale and contrast normalization.
+- Windows screenshot/clipboard/drag-and-drop OCR through local Tesseract with the same preprocessing pipeline.
 - Bounded `.gcode`, `.3mf`, and `.gcode.3mf` parsing for Creality Print, OrcaSlicer, Bambu Studio, PrusaSlicer, and Cura metadata.
 - Multi-plate time and multi-tool material estimates, Cura length-to-weight conversion, and explicit partial-format warnings.
 - Integer-only money, mass, duration, percentage, VAT, marketplace fee, minimum-order, and target-margin calculations.
@@ -44,6 +45,7 @@ flutter test
 flutter build apk --release
 flutter build appbundle --release
 flutter build linux --release
+flutter build windows --release
 ```
 
 The Android integration test creates and persists a quote, verifies its
@@ -81,6 +83,8 @@ Ubuntu runtime OCR requires:
 ```bash
 sudo apt install tesseract-ocr tesseract-ocr-eng
 ```
+
+Windows desktop OCR requires a local Tesseract installation. Put `tesseract.exe` on `PATH`, or set `FILARITHM_TESSERACT_PATH` to its full path before launching Filarithm. Windows release bundles are published as `filarithm-VERSION-windows-x64.zip` on the GitHub Releases page.
 
 Create `.deb` and `.tar.gz` artifacts after the Linux build:
 
