@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: filarithm-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -81,7 +85,7 @@ jobs:
           arch: x86_64
           profile: Nexus 5X
           disable-spellchecker: true
-          script: FILARITHM_X64_ONLY=true flutter test integration_test/quote_share_test.dart --no-uninstall
+          script: timeout --signal=TERM 15m bash -lc 'FILARITHM_X64_ONLY=true flutter test integration_test/quote_share_test.dart --no-uninstall'
 
   windows-smoke:
     runs-on: windows-2022
