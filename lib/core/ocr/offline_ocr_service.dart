@@ -87,14 +87,23 @@ class OfflineOcrService {
 
   Future<String> _tesseract(String inputPath) async {
     final executable = await _tesseractExecutable();
-    final result = await Process.run(executable, [
-      inputPath,
-      'stdout',
-      '-l',
-      'eng',
-      '--psm',
-      '6',
-    ]);
+    late final ProcessResult result;
+    try {
+      result = await Process.run(executable, [
+        inputPath,
+        'stdout',
+        '-l',
+        'eng',
+        '--psm',
+        '6',
+      ]);
+    } on ProcessException catch (error) {
+      throw StateError(
+        Platform.isWindows
+            ? 'Windows OCR needs Tesseract. Install it, add tesseract.exe to PATH, or set FILARITHM_TESSERACT_PATH. (${error.message})'
+            : 'Ubuntu OCR needs the tesseract-ocr package. (${error.message})',
+      );
+    }
     if (result.exitCode != 0) {
       throw ProcessException(
         executable,
