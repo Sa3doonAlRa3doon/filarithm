@@ -78,7 +78,7 @@ class OcrPostProcessor {
         RegExp(r'line\s*type[\s\S]{0,120}\bweight\b')
             .hasMatch(normalizedText.toLowerCase());
     final totalWeightPattern = RegExp(
-      r'\b(?:filament\s*(?:wt|weight|used|total)|total\s+filament|material\s+weight)\b[^\r\n\d]{0,32}(\d+(?:[.,]\d+)?)\s*(?:g|gram|grams)?\b',
+      r'\b(?:filament\s*(?:wt|weight|used|total)|total\s+filament|material\s+weight)[^\r\n\d]{0,32}(\d+(?:[.,]\d+)?)\s*(?:g|gram|grams)?\b',
       caseSensitive: false,
     );
     final weights = <int>[];
@@ -101,11 +101,17 @@ class OcrPostProcessor {
 
     int? duration;
     String? durationProvenance;
+    final headlineDuration = _parseLabelledDuration(normalizedText);
+    if (headlineDuration != null) {
+      duration = headlineDuration;
+      durationProvenance = 'printing time headline';
+    }
     final human = RegExp(
       r'(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:utes?)?)?)?\s*(?:(\d+)\s*s(?:ec(?:onds?)?)?)?',
       caseSensitive: false,
     ).allMatches(text).where((match) => match.group(0)!.trim().isNotEmpty);
     for (final match in human) {
+      if (duration != null) break;
       if (match.group(1) != null ||
           match.group(2) != null ||
           match.group(3) != null) {
@@ -198,6 +204,29 @@ class OcrPostProcessor {
     return int.parse(match.group(1)!) * 3600 +
         int.parse(match.group(2)!) * 60 +
         int.parse(match.group(3)!);
+  }
+
+  int? _parseLabelledDuration(String text) {
+    final match = RegExp(
+      r'\b(?:printing|print|estimated\s+printing)\s*time\s*[:=]?\s*((?:\d+\s*h(?:ours?)?\s*)?(?:\d+\s*m(?:in(?:utes?)?)?\s*)?(?:\d+\s*s(?:ec(?:onds?)?)?)?)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final value = match?.group(1);
+    if (value == null || value.trim().isEmpty) return null;
+    final parts = RegExp(r'(\d+)\s*([hms])', caseSensitive: false)
+        .allMatches(value)
+        .fold<int>(0, (total, part) {
+          final amount = int.parse(part.group(1)!);
+          switch (part.group(2)!.toLowerCase()) {
+            case 'h':
+              return total + amount * 3600;
+            case 'm':
+              return total + amount * 60;
+            default:
+              return total + amount;
+          }
+        });
+    return parts > 0 ? parts : null;
   }
 
   int? _shortClockSeconds(String text) {

@@ -82,6 +82,21 @@ class GcodeParser {
     ]);
     final gramMatch = _parseGramValues(text);
     final gramValues = gramMatch.values;
+    final totalGramSummary = _parseNamedGramList(text, const [
+      'total filament used',
+      'total filament weight',
+    ]);
+    final wipeTowerSummary = _parseNamedGramList(text, const [
+      'total filament used for wipe tower',
+      'total filament used for flushing',
+      'total flushing filament',
+    ]);
+    final totalGram = totalGramSummary.values.isEmpty
+        ? null
+        : totalGramSummary.values.first;
+    final wipeTowerGram = wipeTowerSummary.values.isEmpty
+        ? null
+        : wipeTowerSummary.values.first;
     final explicitSplit = _parseExplicitConsumptionSplit(text);
     final materials = <MaterialConsumption>[];
 
@@ -110,6 +125,32 @@ class GcodeParser {
             source: ValueSource.gcodeComment,
             provenanceKey:
                 '${explicitSplit.modelKey}+${explicitSplit.purgeKey}',
+          ),
+        );
+      }
+    } else if (totalGram != null &&
+        wipeTowerGram != null &&
+        gramValues.length <= 1) {
+      // PrusaSlicer and OrcaSlicer report the wipe tower as a separate line,
+      // but the total line already includes it. Keep both parts explicit so
+      // inventory and quotes can show the purge contribution without double
+      // charging it.
+      final total = totalGram > 0 && totalGram.isFinite
+          ? totalGram
+          : (gramValues.isEmpty ? 0.0 : gramValues.first);
+      final purge = wipeTowerGram.clamp(0.0, total);
+      final model = math.max(0.0, total - purge);
+      if (total > 0) {
+        materials.add(
+          MaterialConsumption(
+            toolIndex: 0,
+            modelMassMg: (model * 1000).round(),
+            purgeMassMg: (purge * 1000).round(),
+            materialType: types.isEmpty ? null : types.first,
+            colorHex: colors.isEmpty ? null : _normalizeColor(colors.first),
+            confidenceBasisPoints: 9300,
+            source: ValueSource.gcodeComment,
+            provenanceKey: '${totalGramSummary.key}+${wipeTowerSummary.key}',
           ),
         );
       }
@@ -160,6 +201,15 @@ class GcodeParser {
         const ParseWarning(
           code: 'partial_consumption_split',
           message: 'Only one model/purge field was recognized; total consumption is retained without inventing the missing split.',
+        ),
+      );
+    }
+    if (wipeTowerGram != null && gramValues.length > 1) {
+      warnings.add(
+        const ParseWarning(
+          code: 'purge_included_in_total',
+          message: 'The slicer reports wipe-tower filament separately; per-tool totals already include it and were retained as the billing total.',
+          severity: ParseSeverity.info,
         ),
       );
     }

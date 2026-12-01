@@ -50,4 +50,19 @@ Outer wall 3h3m 21.5% 42.24 m 125.97 g
 
     expect(result.weightsMg, [524050]);
   });
+
+  test('prioritizes Creality headline over duplicated OCR table rows', () {
+    final result = processor.parse('''
+Printing Time:14h15m
+Filament Wt524.05 g
+Line Type Time Percent Length Weight
+Inner wall 2h36m 18.2% 39.59 m 118.09 g
+Outer wall 3h3m 21.5% 42.24 m 125.97 g
+Travel 2h10m 15.2%
+''');
+
+    expect(result.durationSeconds, 14 * 3600 + 15 * 60);
+    expect(result.durationProvenance, 'printing time headline');
+    expect(result.weightsMg, [524050]);
+  });
 }

@@ -4,6 +4,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
+import 'package:flutter/services.dart';
 
 class OcrPreprocessOptions {
   const OcrPreprocessOptions({
@@ -60,16 +61,20 @@ class OfflineOcrService {
       );
     }
     final prepared = await _prepare(inputPath, options);
+    final headline = await _prepareHeadlineRegion(inputPath, options);
     try {
-      final text = Platform.isAndroid
-          ? await _mlKit(prepared.file.path)
-          : await _tesseract(prepared.file.path);
+      final fullText = await _recognizePrepared(prepared.file.path);
+      // Slicer preview headlines are often much smaller than the line-type
+      // table.  A dedicated enlarged pass prevents OCR from returning only
+      // the table rows (which are not separate filament spools).
+      final headlineText = await _recognizePrepared(headline.file.path);
       return OfflineOcrResult(
-        text: text,
+        text: '$headlineText\n$fullText',
         sampledHexColors: prepared.sampledHexColors,
       );
     } finally {
       if (await prepared.file.exists()) await prepared.file.delete();
+      if (await headline.file.exists()) await headline.file.delete();
     }
   }
 
@@ -83,6 +88,31 @@ class OfflineOcrService {
     } finally {
       await recognizer.close();
     }
+  }
+
+  Future<String> _windowsNativeOcr(String inputPath) async {
+    final bytes = await File(inputPath).readAsBytes();
+    final text = await const MethodChannel('filarithm/windows_ocr')
+        .invokeMethod<String>('recognize', {'png': bytes});
+    if (text == null) {
+      throw const FormatException('Windows OCR returned no text.');
+    }
+    return text;
+  }
+
+  Future<String> _recognizePrepared(String inputPath) async {
+    if (Platform.isAndroid) return _mlKit(inputPath);
+    if (Platform.isWindows) {
+      try {
+        final nativeText = await _windowsNativeOcr(inputPath);
+        if (nativeText.trim().isNotEmpty) return nativeText;
+      } on MissingPluginException {
+        // Older Windows builds fall back to Tesseract below.
+      } on PlatformException {
+        // A missing Windows OCR language pack falls back to Tesseract.
+      }
+    }
+    return _tesseract(inputPath);
   }
 
   Future<String> _tesseract(String inputPath) async {
@@ -136,6 +166,40 @@ class OfflineOcrService {
     String inputPath,
     OcrPreprocessOptions options,
   ) async {
+    return _prepareImage(
+      inputPath,
+      options,
+      regionTop: 0,
+      regionHeight: 1,
+      upscaleForOcr: false,
+    );
+  }
+
+  Future<_PreparedOcrImage> _prepareHeadlineRegion(
+    String inputPath,
+    OcrPreprocessOptions options,
+  ) async {
+    // In the supported slicers the preview headline sits above the line-type
+    // table.  The generous band also covers camera captures with slight
+    // perspective or window scaling differences.
+    return _prepareImage(
+      inputPath,
+      options,
+      regionTop: 0.12,
+      regionHeight: 0.32,
+      upscaleForOcr: true,
+      sampleColors: false,
+    );
+  }
+
+  Future<_PreparedOcrImage> _prepareImage(
+    String inputPath,
+    OcrPreprocessOptions options, {
+    required double regionTop,
+    required double regionHeight,
+    required bool upscaleForOcr,
+    bool sampleColors = true,
+  }) async {
     final source = await File(inputPath).readAsBytes();
     final decoded = image.decodeImage(source);
     if (decoded == null) {
@@ -147,6 +211,17 @@ class OfflineOcrService {
         working,
         angle: options.rotationDegrees,
         interpolation: image.Interpolation.cubic,
+      );
+    }
+    if (regionTop != 0 || regionHeight != 1) {
+      final top = (working.height * regionTop.clamp(0.0, 1.0)).round();
+      final height = (working.height * regionHeight.clamp(0.05, 1.0)).round();
+      working = image.copyCrop(
+        working,
+        x: 0,
+        y: top,
+        width: working.width,
+        height: height.clamp(1, working.height - top),
       );
     }
     final left = (working.width * options.cropLeft.clamp(0.0, 0.45)).round();
@@ -180,14 +255,22 @@ class OfflineOcrService {
         interpolation: image.Interpolation.linear,
       );
     }
-    if (options.maxWidth > 0 && working.width > options.maxWidth) {
+    if (upscaleForOcr && working.width < 1800) {
+      working = image.copyResize(
+        working,
+        width: 1800,
+        interpolation: image.Interpolation.cubic,
+      );
+    } else if (options.maxWidth > 0 && working.width > options.maxWidth) {
       working = image.copyResize(
         working,
         width: options.maxWidth,
         interpolation: image.Interpolation.cubic,
       );
     }
-    final sampledHexColors = _sampleSwatches(working);
+    final sampledHexColors = sampleColors
+        ? _sampleSwatches(working)
+        : const <String>[];
     final normalized = image.adjustColor(
       image.grayscale(working),
       contrast: options.contrast,
