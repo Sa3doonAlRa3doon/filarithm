@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/backup/backup_service.dart';
 import '../../core/database/app_database.dart';
+import '../../core/sync/sync_service.dart';
 import '../../core/update/app_update_service.dart';
 import '../../core/update/update_platform_bridge.dart';
 
@@ -46,6 +47,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _vatEnabled = false;
 
   BackupService get _backup => BackupService(widget.database);
+  SyncService get _sync => SyncService(widget.database);
 
   @override
   void initState() {
@@ -113,6 +115,38 @@ class _SettingsPageState extends State<SettingsPage> {
                   leading: const Icon(Icons.table_view_outlined),
                   title: const Text('Export jobs & quotes CSV'),
                   onTap: _busy ? null : _exportCsv,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          Card(
+            child: Column(
+              children: [
+                const ListTile(
+                  leading: Icon(Icons.sync),
+                  title: Text('Sync between devices'),
+                  subtitle: Text(
+                    'Merge a verified sync package through USB, OneDrive, Google Drive, or a shared folder. Local-only rows are never deleted.',
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.upload_file_outlined),
+                  title: const Text('Export sync package'),
+                  subtitle: const Text(
+                    'Create a SHA-256 verified package containing workshop data and this device identity.',
+                  ),
+                  onTap: _busy ? null : _exportSyncPackage,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.download_outlined),
+                  title: const Text('Import and merge sync package'),
+                  subtitle: const Text(
+                    'Newer rows win conflicts by timestamp; equal timestamps use a deterministic tie-breaker.',
+                  ),
+                  onTap: _busy ? null : _importSyncPackage,
                 ),
               ],
             ),
@@ -562,6 +596,33 @@ class _SettingsPageState extends State<SettingsPage> {
       await File(location.path)
           .writeAsString(await _backup.exportJobsCsv(), flush: true);
       return 'CSV saved to ${location.path}';
+    });
+  }
+
+  Future<void> _exportSyncPackage() async {
+    await _run(() async {
+      final location = await getSaveLocation(
+        suggestedName: 'filarithm_sync.json',
+      );
+      if (location == null) return 'Sync export canceled.';
+      await File(location.path)
+          .writeAsString(await _sync.createPackage(), flush: true);
+      return 'Verified sync package saved to ${location.path}';
+    });
+  }
+
+  Future<void> _importSyncPackage() async {
+    await _run(() async {
+      const type = XTypeGroup(
+        label: 'Filarithm sync package',
+        extensions: ['json'],
+      );
+      final selection = await openFile(acceptedTypeGroups: [type]);
+      if (selection == null) return 'Sync import canceled.';
+      final summary = await _sync.mergePackage(
+        await File(selection.path).readAsString(),
+      );
+      return summary.message;
     });
   }
 

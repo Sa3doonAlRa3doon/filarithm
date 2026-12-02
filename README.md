@@ -18,6 +18,7 @@ The canonical implementation backlog is the [Filarithm v1.0 Production milestone
 - Unlimited material colours, physical spools, FIFO split allocation, jobs, quotes, and immutable JSON snapshots in local SQLite.
 - Arabic/English RTL UI and bilingual PDF quotations with embedded IBM Plex Arabic fonts and HarfBuzz shaping.
 - PDF and WhatsApp-style share-sheet workflow, schema-versioned SHA-256 backup/restore, and CSV export.
+- Conflict-aware device sync packages: export on one device and import on another through USB, OneDrive, Google Drive, or any shared folder. Rows are merged by primary key and timestamp; local-only data is never deleted.
 - User-triggered signed updates from GitHub Releases: exact-ABI APK selection on Android, exact-Ubuntu `.deb` selection, SHA-256 verification, Android package/signing-certificate/version verification, and data-preserving system installation.
 - Interactive 3D workspace for STL, OBJ, 3MF, GLTF, GLB, and STEP control-point previews, including component selection, move/rotate/scale, axis controls, snapping, locking, reset, duplicate/delete, view presets, scene save, and undo/redo.
 - Android ARCore surface placement with generated offline GLB models, tap-to-place at real millimetre scale, drag/twist/pinch controls, placement locking, and reset.
@@ -26,6 +27,12 @@ The canonical implementation backlog is the [Filarithm v1.0 Production milestone
 ## Privacy
 
 Filarithm has no account, cloud backend, analytics, advertising, or telemetry. Camera captures created by the scanner are deleted after OCR. Ubuntu OCR normalization files are created only in the system temporary directory and deleted immediately. The app contacts the public GitHub Releases API only after the user taps **Check for updates**; update checks never upload workshop or customer data.
+
+## Device sync
+
+Settings → **Sync between devices** creates a `filarithm_sync.json` package with a device ID, schema version, complete workshop payload, and SHA-256 integrity hash. Move that file to another phone, Windows PC, or Ubuntu machine using USB or a shared folder, then choose **Import and merge sync package**. The import verifies the hash before changing anything and merges material profiles, spools, customers, quotes, jobs, print attempts, inventory transactions, business profiles, marketplace presets, and app settings.
+
+Sync is deliberately file-based and offline-first: there is no Filarithm account, hosted database, background upload, or telemetry. Rows that exist only on the destination are preserved. When the same row changed on both devices, the newer `updatedAt`/`createdAt` wins; equal timestamps use a deterministic hash tie-breaker and the Settings page reports how many conflicts were resolved. Use the existing verified backup export before a first sync or major migration.
 
 ## Data-preserving updates
 
