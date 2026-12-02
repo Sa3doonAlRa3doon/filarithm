@@ -759,6 +759,11 @@ class _ResultCardState extends State<_ResultCard> {
               ),
               const SizedBox(height: 12),
             ],
+            OutlinedButton.icon(
+              onPressed: _addMaterialRow,
+              icon: const Icon(Icons.add_circle_outline),
+              label: const Text('Add another color / spool'),
+            ),
             if (_hasCrealityTotal)
               const Text(
                 'Creality Line Type rows detected: the total above is used once; row weights are not separate spools.',
@@ -886,6 +891,15 @@ class _ResultCardState extends State<_ResultCard> {
       return;
     }
     widget.onConfirmed();
+  }
+
+  void _addMaterialRow() {
+    setState(() {
+      _weights.add(TextEditingController());
+      _colors.add(TextEditingController());
+      _spoolPrices.add(TextEditingController(text: '80'));
+      _validation = null;
+    });
   }
 
   Widget _pricingField(
