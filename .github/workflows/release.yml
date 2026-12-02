@@ -56,6 +56,7 @@ jobs:
           else
             echo "::warning::Filarithm release signing secrets are not configured; building with the Gradle debug-signing fallback. Add FILARITHM_KEYSTORE_BASE64, FILARITHM_STORE_PASSWORD, FILARITHM_KEY_PASSWORD, and FILARITHM_KEY_ALIAS for a distributable identity."
           fi
+      - run: sudo apt-get update && sudo apt-get install -y libharfbuzz-dev poppler-utils tesseract-ocr tesseract-ocr-eng
       - run: flutter pub get
       - run: flutter test
       - name: Build combined mobile APK
