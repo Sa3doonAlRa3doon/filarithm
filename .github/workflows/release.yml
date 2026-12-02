@@ -44,14 +44,18 @@ jobs:
           KEY_PASSWORD: ${{ secrets.FILARITHM_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.FILARITHM_KEY_ALIAS }}
         run: |
-          test -n "$KEYSTORE_B64"
-          echo "$KEYSTORE_B64" | base64 --decode > android/filarithm-release.jks
-          cat > android/key.properties <<EOF
+          if [[ -n "$KEYSTORE_B64" && -n "$STORE_PASSWORD" && -n "$KEY_PASSWORD" && -n "$KEY_ALIAS" ]]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/filarithm-release.jks
+            cat > android/key.properties <<EOF
           storeFile=filarithm-release.jks
           storePassword=$STORE_PASSWORD
           keyPassword=$KEY_PASSWORD
           keyAlias=$KEY_ALIAS
           EOF
+            echo "Using protected Filarithm release signing key."
+          else
+            echo "::warning::Filarithm release signing secrets are not configured; building with the Gradle debug-signing fallback. Add FILARITHM_KEYSTORE_BASE64, FILARITHM_STORE_PASSWORD, FILARITHM_KEY_PASSWORD, and FILARITHM_KEY_ALIAS for a distributable identity."
+          fi
       - run: flutter pub get
       - run: flutter test
       - name: Build combined mobile APK
