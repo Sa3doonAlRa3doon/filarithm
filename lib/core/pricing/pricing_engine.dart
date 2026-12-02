@@ -3,6 +3,23 @@ import '../domain/pricing_models.dart';
 class PricingEngine {
   const PricingEngine();
 
+  List<PriceRecommendation> recommendations(
+    PricingInput input,
+    List<PriceTier> tiers,
+  ) => [
+    for (final tier in tiers)
+      PriceRecommendation(
+        tier: tier,
+        breakdown: calculate(
+          input.copyWith(
+            settings: input.settings.copyWith(
+              targetMarginBasisPoints: tier.marginBasisPoints,
+            ),
+          ),
+        ),
+      ),
+  ];
+
   PriceBreakdown calculate(PricingInput input) {
     input.settings.validate();
     _validateNonNegative(input);

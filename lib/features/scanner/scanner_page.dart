@@ -10,6 +10,8 @@ import 'package:pasteboard/pasteboard.dart';
 
 import '../../core/ocr/ocr_post_processor.dart';
 import '../../core/ocr/offline_ocr_service.dart';
+import '../../core/domain/pricing_models.dart';
+import '../../core/pricing/scan_price_estimator.dart';
 
 class ScannerPage extends StatefulWidget {
   const ScannerPage({super.key, this.active = true});
@@ -571,7 +573,15 @@ class _ResultCardState extends State<_ResultCard> {
   late final TextEditingController _duration;
   late final List<TextEditingController> _weights;
   late final List<TextEditingController> _colors;
+  late final TextEditingController _spoolPrice;
+  late final TextEditingController _electricityRate;
+  late final TextEditingController _laborRate;
+  late final TextEditingController _machineRate;
+  late final TextEditingController _printerWatts;
+  late final TextEditingController _failurePercent;
+  late final TextEditingController _marginPercent;
   String? _validation;
+  PriceBreakdown? _scanPrice;
 
   @override
   void initState() {
@@ -596,12 +606,30 @@ class _ResultCardState extends State<_ResultCard> {
               : '',
         ),
     ];
+    _spoolPrice = TextEditingController(text: '80');
+    _electricityRate = TextEditingController(text: '0.30');
+    _laborRate = TextEditingController(text: '30');
+    _machineRate = TextEditingController(text: '5');
+    _printerWatts = TextEditingController(text: '200');
+    _failurePercent = TextEditingController(text: '5');
+    _marginPercent = TextEditingController(text: '40');
   }
 
   @override
   void dispose() {
     _duration.dispose();
     for (final controller in [..._weights, ..._colors]) {
+      controller.dispose();
+    }
+    for (final controller in [
+      _spoolPrice,
+      _electricityRate,
+      _laborRate,
+      _machineRate,
+      _printerWatts,
+      _failurePercent,
+      _marginPercent,
+    ]) {
       controller.dispose();
     }
     super.dispose();
@@ -642,6 +670,9 @@ class _ResultCardState extends State<_ResultCard> {
                 labelText: 'Confirmed print time',
                 hintText: 'HH:MM:SS',
               ),
+              onChanged: (_) {
+                if (_scanPrice != null) _recalculatePrice(showError: false);
+              },
             ),
             const SizedBox(height: 12),
             for (var index = 0; index < _weights.length; index++) ...[
@@ -659,6 +690,11 @@ class _ResultCardState extends State<_ResultCard> {
                             : 'Tool ${index + 1} filament',
                         suffixText: 'g',
                       ),
+                      onChanged: (_) {
+                        if (_scanPrice != null) {
+                          _recalculatePrice(showError: false);
+                        }
+                      },
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -666,9 +702,14 @@ class _ResultCardState extends State<_ResultCard> {
                     child: TextField(
                       controller: _colors[index],
                       decoration: const InputDecoration(
-                        labelText: 'Color / hex (required)',
+                        labelText: 'Color / hex (optional)',
                         hintText: 'Black or #101010',
                       ),
+                      onChanged: (_) {
+                        if (_scanPrice != null) {
+                          _recalculatePrice(showError: false);
+                        }
+                      },
                     ),
                   ),
                 ],
@@ -702,8 +743,47 @@ class _ResultCardState extends State<_ResultCard> {
             FilledButton.icon(
               onPressed: widget.confirmed ? null : _confirm,
               icon: const Icon(Icons.check_circle_outline),
-              label: const Text('Confirm time, grams and colors'),
+              label: const Text('Confirm and calculate price'),
             ),
+            if (_scanPrice != null) ...[
+              const SizedBox(height: 18),
+              _ScanPriceCard(breakdown: _scanPrice!),
+              const SizedBox(height: 8),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('Adjust quick-price assumptions'),
+                subtitle: const Text(
+                  'Change these values and the scanned price updates instantly.',
+                ),
+                children: [
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      _pricingField(_spoolPrice, 'Spool price', 'AED / kg'),
+                      _pricingField(
+                        _electricityRate,
+                        'Electricity',
+                        'AED / kWh',
+                      ),
+                      _pricingField(_laborRate, 'Labour rate', 'AED / hour'),
+                      _pricingField(_machineRate, 'Machine rate', 'AED / hour'),
+                      _pricingField(_printerWatts, 'Printer power', 'W'),
+                      _pricingField(_failurePercent, 'Failure allowance', '%'),
+                      _pricingField(_marginPercent, 'Target margin', '%'),
+                    ],
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _resetPricingDefaults,
+                      icon: const Icon(Icons.restart_alt),
+                      label: const Text('Reset defaults'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 16),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
@@ -732,16 +812,128 @@ class _ResultCardState extends State<_ResultCard> {
     }
     for (var index = 0; index < _weights.length; index++) {
       final weight = double.tryParse(_weights[index].text.trim());
-      if (weight == null || weight < 0 || _colors[index].text.trim().isEmpty) {
+      if (weight == null || weight < 0) {
         setState(
-          () => _validation =
-              'Tool ${index + 1} needs a valid weight and a confirmed color.',
+          () =>
+              _validation = 'Tool ${index + 1} needs a valid filament weight.',
         );
         return;
       }
     }
-    setState(() => _validation = null);
+    try {
+      if (!_recalculatePrice()) return;
+    } catch (error) {
+      setState(() => _validation = error.toString());
+      return;
+    }
     widget.onConfirmed();
+  }
+
+  Widget _pricingField(
+    TextEditingController controller,
+    String label,
+    String suffix,
+  ) {
+    return SizedBox(
+      width: 180,
+      child: TextField(
+        controller: controller,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(labelText: label, suffixText: suffix),
+        onChanged: (_) {
+          if (_scanPrice != null) _recalculatePrice(showError: false);
+        },
+      ),
+    );
+  }
+
+  bool _recalculatePrice({bool showError = true}) {
+    try {
+      final price = const ScanPriceEstimator().calculate(
+        estimate: widget.estimate,
+        durationSeconds: _parseDuration(_duration.text.trim()),
+        weightsGrams: [
+          for (final controller in _weights)
+            double.parse(controller.text.trim()),
+        ],
+        colors: [
+          for (final controller in _colors)
+            controller.text.trim().isEmpty
+                ? 'Default PLA spool'
+                : controller.text.trim(),
+        ],
+        pricing: ScanPricingInputs(
+          spoolPriceMicrosPerKg: _micros(_spoolPrice, 'Spool price'),
+          electricityRateMicrosPerKwh: _micros(
+            _electricityRate,
+            'Electricity rate',
+          ),
+          laborRateMicrosPerHour: _micros(_laborRate, 'Labour rate'),
+          machineRateMicrosPerHour: _micros(_machineRate, 'Machine rate'),
+          printerWatts: _integer(_printerWatts, 'Printer power'),
+          failureAllowanceBasisPoints: _basisPoints(
+            _failurePercent,
+            'Failure allowance',
+          ),
+          targetMarginBasisPoints: _basisPoints(
+            _marginPercent,
+            'Target margin',
+          ),
+        ),
+      );
+      if (!mounted) return false;
+      setState(() {
+        _validation = null;
+        _scanPrice = price;
+      });
+      return true;
+    } catch (error) {
+      if (showError && mounted) setState(() => _validation = error.toString());
+      return false;
+    }
+  }
+
+  void _resetPricingDefaults() {
+    _spoolPrice.text = '80';
+    _electricityRate.text = '0.30';
+    _laborRate.text = '30';
+    _machineRate.text = '5';
+    _printerWatts.text = '200';
+    _failurePercent.text = '5';
+    _marginPercent.text = '40';
+    _recalculatePrice();
+  }
+
+  int _micros(TextEditingController controller, String label) {
+    final value = double.tryParse(controller.text.trim());
+    if (value == null || value < 0) {
+      throw FormatException('$label must be a non-negative number.');
+    }
+    return (value * 1000000).round();
+  }
+
+  int _integer(TextEditingController controller, String label) {
+    final value = int.tryParse(controller.text.trim());
+    if (value == null || value < 0) {
+      throw FormatException('$label must be a non-negative whole number.');
+    }
+    return value;
+  }
+
+  int _basisPoints(TextEditingController controller, String label) {
+    final value = double.tryParse(controller.text.trim());
+    if (value == null || value < 0 || value >= 100) {
+      throw FormatException('$label must be between 0 and 99.99%.');
+    }
+    return (value * 100).round();
+  }
+
+  int? _parseDuration(String value) {
+    final match = RegExp(r'^(\d{1,3}):(\d{2}):(\d{2})$').firstMatch(value);
+    if (match == null) return null;
+    return int.parse(match.group(1)!) * 3600 +
+        int.parse(match.group(2)!) * 60 +
+        int.parse(match.group(3)!);
   }
 
   bool _isCrealityTotal(int index) =>
@@ -751,4 +943,67 @@ class _ResultCardState extends State<_ResultCard> {
   bool get _hasCrealityTotal => widget.estimate.materials.any(
     (material) => material.provenance == 'creality preview total',
   );
+}
+
+class _ScanPriceCard extends StatelessWidget {
+  const _ScanPriceCard({required this.breakdown});
+
+  final PriceBreakdown breakdown;
+
+  @override
+  Widget build(BuildContext context) {
+    String money(int micros) => (micros / 1000000).toStringAsFixed(2);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF123C3B),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFF27D3C2).withValues(alpha: .5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.sell_outlined, color: Color(0xFF65E7D7)),
+              const SizedBox(width: 8),
+              Text(
+                'Estimated selling price',
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const Spacer(),
+              Text(
+                '${money(breakdown.finalPriceMicros)} AED',
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  color: const Color(0xFF65E7D7),
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Based on the scanned time and grams. Default assumptions: PLA AED 80/kg, 200 W printer, AED 5/hour machine rate, 5% failure allowance, 40% target margin.',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Colors.white70),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Cost ${money(breakdown.totalCostMicros)} AED · Profit ${money(breakdown.netProfitMicros)} AED · Material ${money(breakdown.materialMicros)} AED',
+            style: const TextStyle(color: Colors.white),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'For custom spool colors, printer watts, VAT, labour and extras, use Price calculator.',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Colors.white60),
+          ),
+        ],
+      ),
+    );
+  }
 }

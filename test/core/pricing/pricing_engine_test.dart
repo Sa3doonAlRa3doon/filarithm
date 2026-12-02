@@ -194,4 +194,60 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test(
+    'returns tiered selling recommendations without changing production cost',
+    () {
+      final original = input(
+        runs: 1,
+        unitsPerRun: 1,
+        targetMarginBps: 4000,
+        platformFeeBps: 0,
+        taxBps: 0,
+      );
+      final recommendations = const PricingEngine().recommendations(
+        original,
+        const [
+          PriceTier(name: 'Break-even', marginBasisPoints: 0),
+          PriceTier(name: 'Standard', marginBasisPoints: 4000),
+          PriceTier(name: 'Premium', marginBasisPoints: 5500),
+        ],
+      );
+
+      expect(recommendations.map((item) => item.tier.name), [
+        'Break-even',
+        'Standard',
+        'Premium',
+      ]);
+      expect(
+        recommendations.map((item) => item.breakdown.totalCostMicros).toSet(),
+        hasLength(1),
+      );
+      expect(
+        recommendations[0].breakdown.netProfitMicros,
+        lessThanOrEqualTo(0),
+      );
+      expect(
+        recommendations[2].breakdown.finalPriceMicros,
+        greaterThan(recommendations[1].breakdown.finalPriceMicros),
+      );
+    },
+  );
+
+  test('exposes markup as profit over production cost', () {
+    final result = const PricingEngine().calculate(
+      input(
+        runs: 1,
+        unitsPerRun: 1,
+        targetMarginBps: 0,
+        platformFeeBps: 0,
+        taxBps: 0,
+      ),
+    );
+
+    expect(
+      result.markupBasisPoints,
+      ((result.netProfitMicros * 10000) / result.totalCostMicros).round(),
+    );
+  });
 }

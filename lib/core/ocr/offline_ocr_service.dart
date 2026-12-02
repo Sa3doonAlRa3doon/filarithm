@@ -105,7 +105,17 @@ class OfflineOcrService {
     if (Platform.isWindows) {
       try {
         final nativeText = await _windowsNativeOcr(inputPath);
-        if (nativeText.trim().isNotEmpty) return nativeText;
+        if (nativeText.trim().isNotEmpty) {
+          // Native Windows OCR is fast, while the Tesseract sparse-text pass
+          // is better at small slicer headlines. Combine both when Tesseract
+          // is installed, but keep native OCR as a safe fallback.
+          try {
+            final fallbackText = await _tesseract(inputPath);
+            return '$nativeText\n$fallbackText';
+          } catch (_) {
+            return nativeText;
+          }
+        }
       } on MissingPluginException {
         // Older Windows builds fall back to Tesseract below.
       } on PlatformException {
@@ -117,32 +127,37 @@ class OfflineOcrService {
 
   Future<String> _tesseract(String inputPath) async {
     final executable = await _tesseractExecutable();
-    late final ProcessResult result;
-    try {
-      result = await Process.run(executable, [
-        inputPath,
-        'stdout',
-        '-l',
-        'eng',
-        '--psm',
-        '6',
-      ]);
-    } on ProcessException catch (error) {
-      throw StateError(
-        Platform.isWindows
-            ? 'Windows OCR needs Tesseract. Install it, add tesseract.exe to PATH, or set FILARITHM_TESSERACT_PATH. (${error.message})'
-            : 'Ubuntu OCR needs the tesseract-ocr package. (${error.message})',
-      );
+    final outputs = <String>[];
+    for (final pageSegmentationMode in [6, 11]) {
+      late final ProcessResult result;
+      try {
+        result = await Process.run(executable, [
+          inputPath,
+          'stdout',
+          '-l',
+          'eng',
+          '--psm',
+          '$pageSegmentationMode',
+        ]);
+      } on ProcessException catch (error) {
+        throw StateError(
+          Platform.isWindows
+              ? 'Windows OCR needs Tesseract. Install it, add tesseract.exe to PATH, or set FILARITHM_TESSERACT_PATH. (${error.message})'
+              : 'Ubuntu OCR needs the tesseract-ocr package. (${error.message})',
+        );
+      }
+      if (result.exitCode != 0) {
+        throw ProcessException(
+          executable,
+          const [],
+          result.stderr.toString().trim(),
+          result.exitCode,
+        );
+      }
+      final text = result.stdout.toString().trim();
+      if (text.isNotEmpty) outputs.add(text);
     }
-    if (result.exitCode != 0) {
-      throw ProcessException(
-        executable,
-        const [],
-        result.stderr.toString().trim(),
-        result.exitCode,
-      );
-    }
-    return result.stdout.toString();
+    return outputs.join('\n');
   }
 
   Future<String> _tesseractExecutable() async {

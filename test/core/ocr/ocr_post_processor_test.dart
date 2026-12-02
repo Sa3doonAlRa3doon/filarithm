@@ -81,4 +81,22 @@ Support 34.85 g
     expect(result.weightsMg, [524050]);
     expect(result.materials.single.provenance, 'creality preview total');
   });
+
+  test(
+    'accepts the sparse-text Tesseract output from a Creality screenshot',
+    () {
+      final result = const OcrPostProcessor().parse('''
+G-code Preview
+Printing Time:14h15m
+Filament Wt524,05 g
+Filament Length:175.71 m Filament Cost:10.48
+Line Type
+Time Percent Length Weight
+Inner wall 2h36m 18.2% 39.59 m 118.09 g
+''');
+
+      expect(result.durationSeconds, 14 * 3600 + 15 * 60);
+      expect(result.weightsMg, [524050]);
+    },
+  );
 }

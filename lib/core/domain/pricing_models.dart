@@ -79,6 +79,19 @@ class PricingSettings {
   final int minimumOrderMicros;
   final String currencyCode;
 
+  PricingSettings copyWith({int? targetMarginBasisPoints}) => PricingSettings(
+    electricityRateMicrosPerKwh: electricityRateMicrosPerKwh,
+    laborRateMicrosPerHour: laborRateMicrosPerHour,
+    failureAllowanceBasisPoints: failureAllowanceBasisPoints,
+    targetMarginBasisPoints:
+        targetMarginBasisPoints ?? this.targetMarginBasisPoints,
+    platformFeeBasisPoints: platformFeeBasisPoints,
+    platformFixedFeeMicros: platformFixedFeeMicros,
+    taxBasisPoints: taxBasisPoints,
+    minimumOrderMicros: minimumOrderMicros,
+    currencyCode: currencyCode,
+  );
+
   void validate() {
     final values = <int>[
       electricityRateMicrosPerKwh,
@@ -127,6 +140,34 @@ class PricingInput {
   final int orderPackagingMicros;
   final int shippingMicros;
   final List<ExtraCost> extras;
+
+  PricingInput copyWith({PricingSettings? settings}) => PricingInput(
+    project: project,
+    materialProfiles: materialProfiles,
+    printer: printer,
+    settings: settings ?? this.settings,
+    setupLaborMinutes: setupLaborMinutes,
+    perPlateLaborMinutes: perPlateLaborMinutes,
+    perUnitFinishingMinutes: perUnitFinishingMinutes,
+    perUnitPackagingMicros: perUnitPackagingMicros,
+    orderPackagingMicros: orderPackagingMicros,
+    shippingMicros: shippingMicros,
+    extras: extras,
+  );
+}
+
+class PriceTier {
+  const PriceTier({required this.name, required this.marginBasisPoints});
+
+  final String name;
+  final int marginBasisPoints;
+}
+
+class PriceRecommendation {
+  const PriceRecommendation({required this.tier, required this.breakdown});
+
+  final PriceTier tier;
+  final PriceBreakdown breakdown;
 }
 
 class MaterialCostLine {
@@ -195,4 +236,8 @@ class PriceBreakdown {
   final int finishedUnits;
 
   bool get minimumFloorApplied => minimumFloorAdjustmentMicros > 0;
+
+  int get markupBasisPoints => totalCostMicros <= 0
+      ? 0
+      : ((netProfitMicros * 10000) / totalCostMicros).round();
 }

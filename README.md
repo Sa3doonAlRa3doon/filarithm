@@ -49,6 +49,10 @@ flutter build linux --release
 flutter build windows --release
 ```
 
+Run `flutter pub get` before a platform build. This refreshes the generated
+plugin registrant and keeps the dev-only `integration_test` plugin out of
+release binaries after an emulator test run.
+
 The Android integration test creates and persists a quote, verifies its
 immutable revision, generates the bilingual PDF, and launches the production
 share flow on an API 24+ emulator or device:
@@ -61,19 +65,19 @@ For a manual ADB inspection of the Android chooser, add
 `--dart-define=FILARITHM_SHARE_PROBE_SECONDS=45`. The x64-only flag affects
 debug integration APK packaging only; mobile release APKs remain ARMv7/ARM64.
 
-### Huawei 1.0.7 test runbook
+### Huawei scan-and-price test runbook
 
 1. On the phone, enable **USB debugging** and **Allow ADB debugging in charge only mode**, reconnect with **File transfer**, unlock the phone, and accept the RSA prompt.
-2. Confirm the device appears with `adb devices`, then install the matching APK from the [1.0.7 release](https://github.com/Sa3doonAlRa3doon/filarithm/releases/tag/1.0.7):
+2. Confirm the device appears with `adb devices`, then install the ARM APK. For a local build use `dist/testing/Filarithm_scan_pricing_release.apk`; for an in-place update of a signed production install, use the matching signed GitHub Release APK:
 
 ```powershell
-adb install -r filarithm-1.0.7-mobile-arm64-armv7.apk
+adb install -r Filarithm_scan_pricing_release.apk
 adb shell am start -n ae.aveonex.filarithm/.MainActivity
 ```
 
 3. Open **Scan → Choose image**, select the Creality Preview screenshot, and confirm `14h15m` and `524.05 g`. The confirmation should show one **Total filament** value and explain that Line Type row weights are not separate spools.
 
-The update preserves the existing app-private database because the Huawei test APK uses the same certificate as the installed test build. Do not attempt to bypass the lock screen; the user must unlock and approve the installer.
+The local fallback release uses the Android debug certificate when `android/key.properties` is absent. Android will reject it as an update if the installed app was signed with a different certificate; in that case use the signed GitHub Release build or uninstall only after exporting a verified backup. The database is preserved when the certificates match. Do not attempt to bypass the lock screen; the user must unlock and approve the installer.
 
 Android release signing reads `android/key.properties`; if it is absent, local release builds use the Android debug key for development only. Tagged GitHub releases require the signing secrets documented in the workflow. The release workflow derives `versionName` from the Git tag, assigns a monotonically increasing workflow run number as `versionCode`, and publishes `SHA256SUMS.txt` beside the APK/AAB artifacts so the in-app updater can reject unverified files.
 

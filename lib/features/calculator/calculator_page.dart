@@ -51,6 +51,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
   final Map<int, int> _toolPriceMicros = {};
   final Set<int> _confirmedToolPrices = {};
   PriceBreakdown? _result;
+  List<PriceRecommendation> _recommendations = const [];
   String? _error;
   var _marginBps = 0;
   var _runs = 1;
@@ -131,6 +132,11 @@ class _CalculatorPageState extends State<CalculatorPage> {
               }),
               icon: const Icon(Icons.edit_outlined),
               label: const Text('Manual entry'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _loadPricingDemo,
+              icon: const Icon(Icons.play_circle_outline),
+              label: const Text('Load pricing demo'),
             ),
           ],
         ),
@@ -362,17 +368,38 @@ class _CalculatorPageState extends State<CalculatorPage> {
                 ),
               ],
             ),
-            Slider(
-              value: _marginBps.toDouble(),
-              min: 0,
-              max: 7000,
-              divisions: 70,
-              label: '${(_marginBps / 100).round()}%',
-              onChanged: (value) {
-                setState(() => _marginBps = value.round());
-                _calculate();
-              },
-            ),
+            if (Platform.isWindows)
+              DropdownButtonFormField<int>(
+                initialValue: (_marginBps / 100).round().clamp(0, 70),
+                decoration: const InputDecoration(
+                  labelText: 'Target margin (Windows-safe control)',
+                ),
+                items:
+                    [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70]
+                        .map(
+                          (percent) => DropdownMenuItem(
+                            value: percent,
+                            child: Text('$percent%'),
+                          ),
+                        )
+                        .toList(),
+                onChanged: (value) {
+                  setState(() => _marginBps = (value ?? 0) * 100);
+                  _calculate();
+                },
+              )
+            else
+              Slider(
+                value: _marginBps.toDouble(),
+                min: 0,
+                max: 7000,
+                divisions: 70,
+                label: '${(_marginBps / 100).round()}%',
+                onChanged: (value) {
+                  setState(() => _marginBps = value.round());
+                  _calculate();
+                },
+              ),
             const SizedBox(height: 8),
             FilledButton.icon(
               onPressed: _calculate,
@@ -383,6 +410,35 @@ class _CalculatorPageState extends State<CalculatorPage> {
         ),
       ),
     );
+  }
+
+  void _loadPricingDemo() {
+    setState(() {
+      _imported = null;
+      _weight.text = '200';
+      _hours.text = '4';
+      _spoolPrice.text = '80';
+      _electricity.text = '0.30';
+      _machineRate.text = '5';
+      _laborRate.text = '30';
+      _printerWatts.text = '200';
+      _failurePercent.text = '5';
+      _platformPercent.text = '0';
+      _platformFixed.text = '0';
+      _setupMinutes.text = '10';
+      _perPlateMinutes.text = '0';
+      _perUnitMinutes.text = '0';
+      _orderPackaging.text = '0';
+      _shipping.text = '0';
+      _minimumEnabled = false;
+      _taxEnabled = false;
+      _marginBps = 4000;
+      for (final extra in _extraDrafts) {
+        extra.dispose();
+      }
+      _extraDrafts.clear();
+    });
+    _calculate();
   }
 
   Widget _field(TextEditingController controller, String label, String suffix) {
@@ -422,6 +478,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
     }
     final result = _result;
     if (result == null) return const SizedBox.shrink();
+    final units = result.finishedUnits <= 0 ? 1 : result.finishedUnits;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(22),
@@ -463,7 +520,13 @@ class _CalculatorPageState extends State<CalculatorPage> {
             _row(
               'Effective margin',
               result.effectiveMarginBasisPoints,
-              suffix: '${(result.effectiveMarginBasisPoints / 100).toStringAsFixed(1)}%',
+              suffix:
+                  '${(result.effectiveMarginBasisPoints / 100).toStringAsFixed(1)}%',
+            ),
+            _row(
+              'Markup',
+              result.markupBasisPoints,
+              suffix: '${(result.markupBasisPoints / 100).toStringAsFixed(1)}%',
             ),
             _row(
               'Net profit',
@@ -481,6 +544,24 @@ class _CalculatorPageState extends State<CalculatorPage> {
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white60),
             ),
+            Text(
+              'Cost per object: ${_money((result.totalCostMicros / units).round())} AED · Selling price per object: ${_money((result.finalPriceMicros / units).round())} AED',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white60),
+            ),
+            if (_recommendations.length > 1) ...[
+              const Divider(height: 28),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Selling-price scenarios',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final recommendation in _recommendations)
+                _recommendationRow(recommendation),
+            ],
             if (result.minimumFloorApplied)
               const Padding(
                 padding: EdgeInsets.only(top: 10),
@@ -572,6 +653,27 @@ class _CalculatorPageState extends State<CalculatorPage> {
     );
   }
 
+  Widget _recommendationRow(PriceRecommendation recommendation) {
+    final breakdown = recommendation.breakdown;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(child: Text(recommendation.tier.name)),
+          Text(
+            '${_money(breakdown.finalPriceMicros)} AED',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '${(breakdown.effectiveMarginBasisPoints / 100).toStringAsFixed(0)}%',
+            style: const TextStyle(color: Colors.white60),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildExtraRow(int index) {
     final extra = _extraDrafts[index];
     return Padding(
@@ -593,7 +695,9 @@ class _CalculatorPageState extends State<CalculatorPage> {
             width: 140,
             child: TextField(
               controller: extra.cost,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: 'Cost',
                 suffixText: 'AED',
@@ -605,7 +709,9 @@ class _CalculatorPageState extends State<CalculatorPage> {
             width: 140,
             child: TextField(
               controller: extra.laborMinutes,
-              keyboardType: const TextInputType.numberWithOptions(decimal: false),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: false,
+              ),
               decoration: const InputDecoration(
                 labelText: 'Labour',
                 suffixText: 'min',
@@ -894,71 +1000,80 @@ class _CalculatorPageState extends State<CalculatorPage> {
         }
       }
       final extras = _pricingExtras();
-      final result = const PricingEngine().calculate(
-        PricingInput(
-          project: project,
-          materialProfiles: profiles,
-          printer: PrinterProfile(
-            id: 'default',
-            name: 'Workshop printer',
-            watts: _integerRequired(_printerWatts.text, 'Printer power'),
-            machineRateMicrosPerHour: _aedRequired(
-              _machineRate.text,
-              'Machine rate',
-            ),
+      final pricingInput = PricingInput(
+        project: project,
+        materialProfiles: profiles,
+        printer: PrinterProfile(
+          id: 'default',
+          name: 'Workshop printer',
+          watts: _integerRequired(_printerWatts.text, 'Printer power'),
+          machineRateMicrosPerHour: _aedRequired(
+            _machineRate.text,
+            'Machine rate',
           ),
-          settings: PricingSettings(
-            electricityRateMicrosPerKwh: _aedRequired(
-              _electricity.text,
-              'Electricity rate',
-            ),
-            laborRateMicrosPerHour: _aedRequired(
-              _laborRate.text,
-              'Labour rate',
-            ),
-            failureAllowanceBasisPoints: _basisPointsRequired(
-              _failurePercent.text,
-              'Failure allowance',
-            ),
-            targetMarginBasisPoints: _marginBps,
-            platformFeeBasisPoints: _basisPointsRequired(
-              _platformPercent.text,
-              'Marketplace fee',
-            ),
-            platformFixedFeeMicros: _aedRequired(
-              _platformFixed.text,
-              'Fixed platform fee',
-            ),
-            taxBasisPoints: _taxEnabled
-                ? _basisPointsRequired(_taxPercent.text, 'Tax rate')
-                : 0,
-            minimumOrderMicros: _minimumEnabled
-                ? _aedRequired(_minimum.text, 'Minimum order')
-                : 0,
-          ),
-          setupLaborMinutes: _integerRequired(
-            _setupMinutes.text,
-            'Setup labour',
-          ),
-          perPlateLaborMinutes: _integerRequired(
-            _perPlateMinutes.text,
-            'Labour per plate run',
-          ),
-          perUnitFinishingMinutes: _integerRequired(
-            _perUnitMinutes.text,
-            'Finishing per unit',
-          ),
-          orderPackagingMicros: _aedRequired(
-            _orderPackaging.text,
-            'Order packaging',
-          ),
-          shippingMicros: _aedRequired(_shipping.text, 'Shipping'),
-          extras: extras,
         ),
+        settings: PricingSettings(
+          electricityRateMicrosPerKwh: _aedRequired(
+            _electricity.text,
+            'Electricity rate',
+          ),
+          laborRateMicrosPerHour: _aedRequired(_laborRate.text, 'Labour rate'),
+          failureAllowanceBasisPoints: _basisPointsRequired(
+            _failurePercent.text,
+            'Failure allowance',
+          ),
+          targetMarginBasisPoints: _marginBps,
+          platformFeeBasisPoints: _basisPointsRequired(
+            _platformPercent.text,
+            'Marketplace fee',
+          ),
+          platformFixedFeeMicros: _aedRequired(
+            _platformFixed.text,
+            'Fixed platform fee',
+          ),
+          taxBasisPoints: _taxEnabled
+              ? _basisPointsRequired(_taxPercent.text, 'Tax rate')
+              : 0,
+          minimumOrderMicros: _minimumEnabled
+              ? _aedRequired(_minimum.text, 'Minimum order')
+              : 0,
+        ),
+        setupLaborMinutes: _integerRequired(_setupMinutes.text, 'Setup labour'),
+        perPlateLaborMinutes: _integerRequired(
+          _perPlateMinutes.text,
+          'Labour per plate run',
+        ),
+        perUnitFinishingMinutes: _integerRequired(
+          _perUnitMinutes.text,
+          'Finishing per unit',
+        ),
+        orderPackagingMicros: _aedRequired(
+          _orderPackaging.text,
+          'Order packaging',
+        ),
+        shippingMicros: _aedRequired(_shipping.text, 'Shipping'),
+        extras: extras,
+      );
+      final result = const PricingEngine().calculate(pricingInput);
+      final tiers = <PriceTier>[
+        const PriceTier(name: 'Break-even', marginBasisPoints: 0),
+        const PriceTier(name: 'Economy', marginBasisPoints: 2000),
+        PriceTier(name: 'Standard', marginBasisPoints: _marginBps),
+        const PriceTier(name: 'Premium', marginBasisPoints: 5500),
+      ];
+      final seenMargins = <int>{};
+      final recommendations = [
+        for (final tier in tiers)
+          if (seenMargins.add(tier.marginBasisPoints)) tier,
+      ];
+      final priceRecommendations = const PricingEngine().recommendations(
+        pricingInput,
+        recommendations,
       );
       if (mounted) {
         setState(() {
           _result = result;
+          _recommendations = priceRecommendations;
           _error = null;
         });
       }
@@ -966,6 +1081,7 @@ class _CalculatorPageState extends State<CalculatorPage> {
       if (mounted) {
         setState(() {
           _result = null;
+          _recommendations = const [];
           _error = error.toString();
         });
       }
@@ -976,7 +1092,10 @@ class _CalculatorPageState extends State<CalculatorPage> {
     final extras = <ExtraCost>[];
     for (final draft in _extraDrafts) {
       final name = draft.name.text.trim();
-      final cost = _optionalNumber(draft.cost.text, '${name.isEmpty ? 'Extra' : name} cost');
+      final cost = _optionalNumber(
+        draft.cost.text,
+        '${name.isEmpty ? 'Extra' : name} cost',
+      );
       final labor = _optionalNumber(
         draft.laborMinutes.text,
         '${name.isEmpty ? 'Extra' : name} labour',
