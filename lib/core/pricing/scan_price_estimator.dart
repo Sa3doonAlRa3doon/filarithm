@@ -27,6 +27,15 @@ class ScanPricingInputs {
     required this.printerWatts,
     required this.failureAllowanceBasisPoints,
     required this.targetMarginBasisPoints,
+    this.spoolPricesMicrosPerKgByTool = const [],
+    this.batchQuantity = 1,
+    this.taxBasisPoints = 0,
+    this.minimumOrderMicros = 0,
+    this.setupLaborMinutes = 0,
+    this.perUnitFinishingMinutes = 0,
+    this.perUnitPackagingMicros = 0,
+    this.orderPackagingMicros = 0,
+    this.shippingMicros = 0,
   });
 
   const ScanPricingInputs.defaults()
@@ -38,7 +47,16 @@ class ScanPricingInputs {
       printerWatts = ScanPricingDefaults.printerWatts,
       failureAllowanceBasisPoints =
           ScanPricingDefaults.failureAllowanceBasisPoints,
-      targetMarginBasisPoints = ScanPricingDefaults.targetMarginBasisPoints;
+      targetMarginBasisPoints = ScanPricingDefaults.targetMarginBasisPoints,
+      spoolPricesMicrosPerKgByTool = const [],
+      batchQuantity = 1,
+      taxBasisPoints = 0,
+      minimumOrderMicros = 0,
+      setupLaborMinutes = 0,
+      perUnitFinishingMinutes = 0,
+      perUnitPackagingMicros = 0,
+      orderPackagingMicros = 0,
+      shippingMicros = 0;
 
   final int spoolPriceMicrosPerKg;
   final int electricityRateMicrosPerKwh;
@@ -47,6 +65,18 @@ class ScanPricingInputs {
   final int printerWatts;
   final int failureAllowanceBasisPoints;
   final int targetMarginBasisPoints;
+
+  /// Optional per-color spool prices. When empty, the shared default above is
+  /// used for every scanned tool.
+  final List<int> spoolPricesMicrosPerKgByTool;
+  final int batchQuantity;
+  final int taxBasisPoints;
+  final int minimumOrderMicros;
+  final int setupLaborMinutes;
+  final int perUnitFinishingMinutes;
+  final int perUnitPackagingMicros;
+  final int orderPackagingMicros;
+  final int shippingMicros;
 }
 
 class ScanPriceEstimator {
@@ -64,6 +94,32 @@ class ScanPriceEstimator {
     }
     if (weightsGrams.length != colors.length) {
       throw const FormatException('Each scanned filament needs a color value.');
+    }
+    if (pricing.spoolPricesMicrosPerKgByTool.isNotEmpty &&
+        pricing.spoolPricesMicrosPerKgByTool.length != weightsGrams.length) {
+      throw const FormatException(
+        'Each scanned filament needs its own spool price or leave per-color prices empty.',
+      );
+    }
+    if (pricing.batchQuantity < 1) {
+      throw const FormatException('Batch quantity must be at least 1.');
+    }
+    final nonNegativeInputs = <int>[
+      ...pricing.spoolPricesMicrosPerKgByTool,
+      pricing.spoolPriceMicrosPerKg,
+      pricing.taxBasisPoints,
+      pricing.minimumOrderMicros,
+      pricing.setupLaborMinutes,
+      pricing.perUnitFinishingMinutes,
+      pricing.perUnitPackagingMicros,
+      pricing.orderPackagingMicros,
+      pricing.shippingMicros,
+    ];
+    if (nonNegativeInputs.any((value) => value < 0)) {
+      throw const FormatException('Scan pricing inputs cannot be negative.');
+    }
+    if (pricing.taxBasisPoints > 10000) {
+      throw const FormatException('VAT must be between 0% and 100%.');
     }
     final seconds = durationSeconds ?? estimate.durationSeconds;
     if (seconds == null || seconds <= 0) {
@@ -86,7 +142,9 @@ class ScanPriceEstimator {
         name: color,
         materialType: 'PLA',
         colorHex: _colorHex(color),
-        spoolPriceMicros: pricing.spoolPriceMicrosPerKg,
+        spoolPriceMicros: pricing.spoolPricesMicrosPerKgByTool.isEmpty
+            ? pricing.spoolPriceMicrosPerKg
+            : pricing.spoolPricesMicrosPerKgByTool[index],
         nominalMassMg: 1000000,
       );
       materials.add(
@@ -111,6 +169,7 @@ class ScanPriceEstimator {
           id: 'scan-plate',
           name: 'Scanned print',
           durationSeconds: seconds,
+          unitsPerRun: pricing.batchQuantity,
           materials: materials,
           durationProvenanceKey: estimate.durationProvenance,
         ),
@@ -133,8 +192,14 @@ class ScanPriceEstimator {
           targetMarginBasisPoints: pricing.targetMarginBasisPoints,
           platformFeeBasisPoints: 0,
           platformFixedFeeMicros: 0,
-          taxBasisPoints: 0,
+          taxBasisPoints: pricing.taxBasisPoints,
+          minimumOrderMicros: pricing.minimumOrderMicros,
         ),
+        setupLaborMinutes: pricing.setupLaborMinutes,
+        perUnitFinishingMinutes: pricing.perUnitFinishingMinutes,
+        perUnitPackagingMicros: pricing.perUnitPackagingMicros,
+        orderPackagingMicros: pricing.orderPackagingMicros,
+        shippingMicros: pricing.shippingMicros,
       ),
     );
   }

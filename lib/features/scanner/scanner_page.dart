@@ -573,13 +573,21 @@ class _ResultCardState extends State<_ResultCard> {
   late final TextEditingController _duration;
   late final List<TextEditingController> _weights;
   late final List<TextEditingController> _colors;
-  late final TextEditingController _spoolPrice;
+  late final List<TextEditingController> _spoolPrices;
   late final TextEditingController _electricityRate;
   late final TextEditingController _laborRate;
   late final TextEditingController _machineRate;
   late final TextEditingController _printerWatts;
   late final TextEditingController _failurePercent;
   late final TextEditingController _marginPercent;
+  late final TextEditingController _batchQuantity;
+  late final TextEditingController _vatPercent;
+  late final TextEditingController _minimumOrder;
+  late final TextEditingController _setupMinutes;
+  late final TextEditingController _finishingMinutes;
+  late final TextEditingController _unitPackaging;
+  late final TextEditingController _orderPackaging;
+  late final TextEditingController _shipping;
   String? _validation;
   PriceBreakdown? _scanPrice;
 
@@ -606,29 +614,47 @@ class _ResultCardState extends State<_ResultCard> {
               : '',
         ),
     ];
-    _spoolPrice = TextEditingController(text: '80');
+    _spoolPrices = [
+      for (var index = 0; index < _weights.length; index++)
+        TextEditingController(text: '80'),
+    ];
     _electricityRate = TextEditingController(text: '0.30');
     _laborRate = TextEditingController(text: '30');
     _machineRate = TextEditingController(text: '5');
     _printerWatts = TextEditingController(text: '200');
     _failurePercent = TextEditingController(text: '5');
     _marginPercent = TextEditingController(text: '40');
+    _batchQuantity = TextEditingController(text: '1');
+    _vatPercent = TextEditingController(text: '0');
+    _minimumOrder = TextEditingController(text: '0');
+    _setupMinutes = TextEditingController(text: '0');
+    _finishingMinutes = TextEditingController(text: '0');
+    _unitPackaging = TextEditingController(text: '0');
+    _orderPackaging = TextEditingController(text: '0');
+    _shipping = TextEditingController(text: '0');
   }
 
   @override
   void dispose() {
     _duration.dispose();
-    for (final controller in [..._weights, ..._colors]) {
+    for (final controller in [..._weights, ..._colors, ..._spoolPrices]) {
       controller.dispose();
     }
     for (final controller in [
-      _spoolPrice,
       _electricityRate,
       _laborRate,
       _machineRate,
       _printerWatts,
       _failurePercent,
       _marginPercent,
+      _batchQuantity,
+      _vatPercent,
+      _minimumOrder,
+      _setupMinutes,
+      _finishingMinutes,
+      _unitPackaging,
+      _orderPackaging,
+      _shipping,
     ]) {
       controller.dispose();
     }
@@ -714,6 +740,23 @@ class _ResultCardState extends State<_ResultCard> {
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _spoolPrices[index],
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'This color spool price',
+                  prefixText: 'AED ',
+                  suffixText: '/ kg',
+                ),
+                onChanged: (_) {
+                  if (_scanPrice != null) {
+                    _recalculatePrice(showError: false);
+                  }
+                },
+              ),
               const SizedBox(height: 12),
             ],
             if (_hasCrealityTotal)
@@ -760,7 +803,12 @@ class _ResultCardState extends State<_ResultCard> {
                     spacing: 12,
                     runSpacing: 12,
                     children: [
-                      _pricingField(_spoolPrice, 'Spool price', 'AED / kg'),
+                      _pricingField(
+                        _batchQuantity,
+                        'Batch quantity',
+                        'finished units',
+                        integer: true,
+                      ),
                       _pricingField(
                         _electricityRate,
                         'Electricity',
@@ -771,6 +819,17 @@ class _ResultCardState extends State<_ResultCard> {
                       _pricingField(_printerWatts, 'Printer power', 'W'),
                       _pricingField(_failurePercent, 'Failure allowance', '%'),
                       _pricingField(_marginPercent, 'Target margin', '%'),
+                      _pricingField(_vatPercent, 'UAE VAT', '%'),
+                      _pricingField(_minimumOrder, 'Minimum order', 'AED'),
+                      _pricingField(_setupMinutes, 'Setup labour', 'minutes'),
+                      _pricingField(
+                        _finishingMinutes,
+                        'Finishing / unit',
+                        'minutes',
+                      ),
+                      _pricingField(_unitPackaging, 'Packaging / unit', 'AED'),
+                      _pricingField(_orderPackaging, 'Order packaging', 'AED'),
+                      _pricingField(_shipping, 'Shipping', 'AED'),
                     ],
                   ),
                   Align(
@@ -832,13 +891,14 @@ class _ResultCardState extends State<_ResultCard> {
   Widget _pricingField(
     TextEditingController controller,
     String label,
-    String suffix,
-  ) {
+    String suffix, {
+    bool integer = false,
+  }) {
     return SizedBox(
       width: 180,
       child: TextField(
         controller: controller,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        keyboardType: TextInputType.numberWithOptions(decimal: !integer),
         decoration: InputDecoration(labelText: label, suffixText: suffix),
         onChanged: (_) {
           if (_scanPrice != null) _recalculatePrice(showError: false);
@@ -863,7 +923,11 @@ class _ResultCardState extends State<_ResultCard> {
                 : controller.text.trim(),
         ],
         pricing: ScanPricingInputs(
-          spoolPriceMicrosPerKg: _micros(_spoolPrice, 'Spool price'),
+          spoolPriceMicrosPerKg: _micros(_spoolPrices.first, 'Spool price'),
+          spoolPricesMicrosPerKgByTool: [
+            for (var index = 0; index < _spoolPrices.length; index++)
+              _micros(_spoolPrices[index], 'Tool ${index + 1} spool price'),
+          ],
           electricityRateMicrosPerKwh: _micros(
             _electricityRate,
             'Electricity rate',
@@ -879,6 +943,17 @@ class _ResultCardState extends State<_ResultCard> {
             _marginPercent,
             'Target margin',
           ),
+          batchQuantity: _integer(_batchQuantity, 'Batch quantity'),
+          taxBasisPoints: _basisPoints(_vatPercent, 'VAT'),
+          minimumOrderMicros: _micros(_minimumOrder, 'Minimum order'),
+          setupLaborMinutes: _integer(_setupMinutes, 'Setup labour'),
+          perUnitFinishingMinutes: _integer(
+            _finishingMinutes,
+            'Finishing minutes',
+          ),
+          perUnitPackagingMicros: _micros(_unitPackaging, 'Packaging per unit'),
+          orderPackagingMicros: _micros(_orderPackaging, 'Order packaging'),
+          shippingMicros: _micros(_shipping, 'Shipping'),
         ),
       );
       if (!mounted) return false;
@@ -894,13 +969,23 @@ class _ResultCardState extends State<_ResultCard> {
   }
 
   void _resetPricingDefaults() {
-    _spoolPrice.text = '80';
+    for (final controller in _spoolPrices) {
+      controller.text = '80';
+    }
     _electricityRate.text = '0.30';
     _laborRate.text = '30';
     _machineRate.text = '5';
     _printerWatts.text = '200';
     _failurePercent.text = '5';
     _marginPercent.text = '40';
+    _batchQuantity.text = '1';
+    _vatPercent.text = '0';
+    _minimumOrder.text = '0';
+    _setupMinutes.text = '0';
+    _finishingMinutes.text = '0';
+    _unitPackaging.text = '0';
+    _orderPackaging.text = '0';
+    _shipping.text = '0';
     _recalculatePrice();
   }
 
@@ -987,7 +1072,7 @@ class _ScanPriceCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Based on the scanned time and grams. Default assumptions: PLA AED 80/kg, 200 W printer, AED 5/hour machine rate, 5% failure allowance, 40% target margin.',
+            'Per-color spool prices, batch quantity, VAT, minimum order and delivery costs are included from the quick-price settings below.',
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: Colors.white70),
           ),
@@ -998,7 +1083,14 @@ class _ScanPriceCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'For custom spool colors, printer watts, VAT, labour and extras, use Price calculator.',
+            'Units ${breakdown.finishedUnits} · Print time ${breakdown.totalDurationSeconds ~/ 3600}h ${((breakdown.totalDurationSeconds % 3600) ~/ 60).toString().padLeft(2, '0')}m · VAT ${money(breakdown.taxMicros)} AED',
+            style: const TextStyle(color: Colors.white),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            breakdown.minimumFloorApplied
+                ? 'Minimum order floor applied: ${money(breakdown.minimumFloorAdjustmentMicros)} AED.'
+                : 'For saved quotes, use Price calculator to add hardware extras and export a PDF.',
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: Colors.white60),
           ),

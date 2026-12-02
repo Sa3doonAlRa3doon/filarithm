@@ -68,4 +68,47 @@ void main() {
     expect(result.materialMicros, 10000000);
     expect(result.effectiveMarginBasisPoints, 5000);
   });
+
+  test(
+    'prices each scanned color and applies batch, packaging, VAT and floor',
+    () {
+      const estimate = OcrEstimate(
+        rawText: 'Printing Time: 1h Filament Wt: 20 g 10 g',
+        durationSeconds: 3600,
+        weightsMg: [20000, 10000],
+        confidenceBasisPoints: 9200,
+      );
+
+      final result = const ScanPriceEstimator().calculate(
+        estimate: estimate,
+        weightsGrams: [20, 10],
+        colors: ['pink', 'black'],
+        pricing: ScanPricingInputs(
+          spoolPriceMicrosPerKg: 80000000,
+          spoolPricesMicrosPerKgByTool: [100000000, 90000000],
+          electricityRateMicrosPerKwh: 300000,
+          laborRateMicrosPerHour: 30000000,
+          machineRateMicrosPerHour: 5000000,
+          printerWatts: 200,
+          failureAllowanceBasisPoints: 0,
+          targetMarginBasisPoints: 0,
+          batchQuantity: 3,
+          taxBasisPoints: 500,
+          minimumOrderMicros: 25000000,
+          setupLaborMinutes: 10,
+          perUnitFinishingMinutes: 2,
+          perUnitPackagingMicros: 100000,
+          orderPackagingMicros: 500000,
+          shippingMicros: 1000000,
+        ),
+      );
+
+      expect(result.materialMicros, 2900000);
+      expect(result.finishedUnits, 3);
+      expect(result.minimumFloorApplied, isTrue);
+      expect(result.preTaxPriceMicros, 25000000);
+      expect(result.taxMicros, 1250000);
+      expect(result.finalPriceMicros, 26250000);
+    },
+  );
 }
