@@ -179,8 +179,7 @@ jobs:
       - name: Publish consolidated SHA-256 manifest
         run: |
           cd artifacts
-          rm -f SHA256SUMS.txt
-          find . -maxdepth 1 -type f -printf '%f\n' | sort | while read -r file; do
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | sort | while read -r file; do
             sha256sum "$file"
           done > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
