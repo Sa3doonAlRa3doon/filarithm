@@ -29,6 +29,7 @@ class ScanPricingInputs {
     required this.targetMarginBasisPoints,
     this.spoolPricesMicrosPerKgByTool = const [],
     this.batchQuantity = 1,
+    this.plateRuns = 1,
     this.taxBasisPoints = 0,
     this.minimumOrderMicros = 0,
     this.setupLaborMinutes = 0,
@@ -50,6 +51,7 @@ class ScanPricingInputs {
       targetMarginBasisPoints = ScanPricingDefaults.targetMarginBasisPoints,
       spoolPricesMicrosPerKgByTool = const [],
       batchQuantity = 1,
+      plateRuns = 1,
       taxBasisPoints = 0,
       minimumOrderMicros = 0,
       setupLaborMinutes = 0,
@@ -70,6 +72,7 @@ class ScanPricingInputs {
   /// used for every scanned tool.
   final List<int> spoolPricesMicrosPerKgByTool;
   final int batchQuantity;
+  final int plateRuns;
   final int taxBasisPoints;
   final int minimumOrderMicros;
   final int setupLaborMinutes;
@@ -102,7 +105,10 @@ class ScanPriceEstimator {
       );
     }
     if (pricing.batchQuantity < 1) {
-      throw const FormatException('Batch quantity must be at least 1.');
+      throw const FormatException('Units per plate must be at least 1.');
+    }
+    if (pricing.plateRuns < 1) {
+      throw const FormatException('Print runs must be at least 1.');
     }
     final nonNegativeInputs = <int>[
       ...pricing.spoolPricesMicrosPerKgByTool,
@@ -170,6 +176,7 @@ class ScanPriceEstimator {
           name: 'Scanned print',
           durationSeconds: seconds,
           unitsPerRun: pricing.batchQuantity,
+          plateRuns: pricing.plateRuns,
           materials: materials,
           durationProvenanceKey: estimate.durationProvenance,
         ),

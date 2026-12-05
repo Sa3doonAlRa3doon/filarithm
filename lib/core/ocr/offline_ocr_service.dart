@@ -1,10 +1,13 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
+
+import 'ocr_post_processor.dart';
 
 class OcrPreprocessOptions {
   const OcrPreprocessOptions({
@@ -28,13 +31,6 @@ class OcrPreprocessOptions {
   final double contrast;
 }
 
-class OfflineOcrResult {
-  const OfflineOcrResult({required this.text, required this.sampledHexColors});
-
-  final String text;
-  final List<String> sampledHexColors;
-}
-
 class OfflineOcrService {
   const OfflineOcrService({this.temporaryDirectoryProvider});
 
@@ -46,35 +42,70 @@ class OfflineOcrService {
       ? 'Google ML Kit (offline)'
       : 'Tesseract OCR (offline)';
 
-  Future<String> recognize(
+  Future<OcrEstimate> scan(
     String inputPath, {
     OcrPreprocessOptions options = const OcrPreprocessOptions(),
-  }) async => (await recognizeDetailed(inputPath, options: options)).text;
-
-  Future<OfflineOcrResult> recognizeDetailed(
-    String inputPath, {
-    OcrPreprocessOptions options = const OcrPreprocessOptions(),
+    bool accuracyBoost = true,
   }) async {
     if (!Platform.isAndroid && !Platform.isLinux && !Platform.isWindows) {
       throw UnsupportedError(
         'Offline OCR is available on Android, Ubuntu Linux, and Windows.',
       );
     }
-    final prepared = await _prepare(inputPath, options);
-    final headline = await _prepareHeadlineRegion(inputPath, options);
+    final directory =
+        await (temporaryDirectoryProvider?.call() ?? getTemporaryDirectory());
+    final session = await directory.createTemp('filarithm_ocr_');
     try {
-      final fullText = await _recognizePrepared(prepared.file.path);
-      // Slicer preview headlines are often much smaller than the line-type
-      // table.  A dedicated enlarged pass prevents OCR from returning only
-      // the table rows (which are not separate filament spools).
-      final headlineText = await _recognizePrepared(headline.file.path);
-      return OfflineOcrResult(
-        text: '$headlineText\n$fullText',
-        sampledHexColors: prepared.sampledHexColors,
-      );
+      final prepared = await compute(_prepareImages, (
+        inputPath,
+        session.path,
+        options,
+        accuracyBoost,
+      ));
+      final readings = <({String text, bool isHeadline})>[];
+      Object? firstError;
+      for (final entry in prepared.files.entries) {
+        try {
+          final texts = await _recognizePrepared(entry.key);
+          readings.addAll(
+            texts
+                .where((text) => text.trim().isNotEmpty)
+                .map((text) => (text: text, isHeadline: entry.value)),
+          );
+        } catch (error) {
+          firstError ??= error;
+        }
+      }
+      const processor = OcrPostProcessor();
+      if (readings.isEmpty && firstError != null) throw firstError;
+      if (readings.isEmpty) return processor.parse('');
+      final estimates = [
+        for (final reading in readings)
+          processor.parse(
+            reading.text,
+            sampledHexColors: prepared.sampledHexColors,
+          ),
+      ];
+      if (estimates.any((estimate) => estimate.isLineTypeBreakdown)) {
+        return processor.selectBest([
+          for (final reading in readings)
+            processor.parse(reading.text, lineTypeContext: true),
+        ]);
+      }
+      // Cropping down to the headline can cut off valid per-tool rows.
+      final hasFullMultiToolReading = Iterable<int>.generate(readings.length)
+          .any(
+            (index) =>
+                !readings[index].isHeadline &&
+                estimates[index].weightsMg.length > 1,
+          );
+      return processor.selectBest([
+        for (var index = 0; index < readings.length; index++)
+          if (!hasFullMultiToolReading || !readings[index].isHeadline)
+            estimates[index],
+      ]);
     } finally {
-      if (await prepared.file.exists()) await prepared.file.delete();
-      if (await headline.file.exists()) await headline.file.delete();
+      await session.delete(recursive: true);
     }
   }
 
@@ -100,8 +131,8 @@ class OfflineOcrService {
     return text;
   }
 
-  Future<String> _recognizePrepared(String inputPath) async {
-    if (Platform.isAndroid) return _mlKit(inputPath);
+  Future<List<String>> _recognizePrepared(String inputPath) async {
+    if (Platform.isAndroid) return [await _mlKit(inputPath)];
     if (Platform.isWindows) {
       try {
         final nativeText = await _windowsNativeOcr(inputPath);
@@ -111,9 +142,9 @@ class OfflineOcrService {
           // is installed, but keep native OCR as a safe fallback.
           try {
             final fallbackText = await _tesseract(inputPath);
-            return '$nativeText\n$fallbackText';
+            return [nativeText, ...fallbackText];
           } catch (_) {
-            return nativeText;
+            return [nativeText];
           }
         }
       } on MissingPluginException {
@@ -125,7 +156,7 @@ class OfflineOcrService {
     return _tesseract(inputPath);
   }
 
-  Future<String> _tesseract(String inputPath) async {
+  Future<List<String>> _tesseract(String inputPath) async {
     final executable = await _tesseractExecutable();
     final outputs = <String>[];
     for (final pageSegmentationMode in [6, 11]) {
@@ -157,7 +188,7 @@ class OfflineOcrService {
       final text = result.stdout.toString().trim();
       if (text.isNotEmpty) outputs.add(text);
     }
-    return outputs.join('\n');
+    return outputs;
   }
 
   Future<String> _tesseractExecutable() async {
@@ -177,46 +208,23 @@ class OfflineOcrService {
     return 'tesseract.exe';
   }
 
-  Future<_PreparedOcrImage> _prepare(
-    String inputPath,
-    OcrPreprocessOptions options,
+  static Future<_PreparedOcrImages> _prepareImages(
+    (String, String, OcrPreprocessOptions, bool) request,
   ) async {
-    return _prepareImage(
-      inputPath,
-      options,
-      regionTop: 0,
-      regionHeight: 1,
-      upscaleForOcr: false,
-    );
-  }
-
-  Future<_PreparedOcrImage> _prepareHeadlineRegion(
-    String inputPath,
-    OcrPreprocessOptions options,
-  ) async {
-    // In the supported slicers the preview headline sits above the line-type
-    // table.  The generous band also covers camera captures with slight
-    // perspective or window scaling differences.
-    return _prepareImage(
-      inputPath,
-      options,
-      regionTop: 0.12,
-      regionHeight: 0.32,
-      upscaleForOcr: true,
-      sampleColors: false,
-    );
-  }
-
-  Future<_PreparedOcrImage> _prepareImage(
-    String inputPath,
-    OcrPreprocessOptions options, {
-    required double regionTop,
-    required double regionHeight,
-    required bool upscaleForOcr,
-    bool sampleColors = true,
-  }) async {
-    final source = await File(inputPath).readAsBytes();
-    final decoded = image.decodeImage(source);
+    final (inputPath, directory, options, accuracyBoost) = request;
+    final input = File(inputPath);
+    if (await input.length() > 40 * 1024 * 1024) {
+      throw const FormatException('Choose an image smaller than 40 MB.');
+    }
+    final source = await input.readAsBytes();
+    final decoder = image.findDecoderForData(source);
+    final info = decoder?.startDecode(source);
+    if (info != null && info.width * info.height > 24000000) {
+      throw const FormatException(
+        'Choose an image smaller than 24 megapixels.',
+      );
+    }
+    final decoded = decoder?.decodeFrame(0);
     if (decoded == null) {
       throw const FormatException('The selected image could not be decoded.');
     }
@@ -226,17 +234,6 @@ class OfflineOcrService {
         working,
         angle: options.rotationDegrees,
         interpolation: image.Interpolation.cubic,
-      );
-    }
-    if (regionTop != 0 || regionHeight != 1) {
-      final top = (working.height * regionTop.clamp(0.0, 1.0)).round();
-      final height = (working.height * regionHeight.clamp(0.05, 1.0)).round();
-      working = image.copyCrop(
-        working,
-        x: 0,
-        y: top,
-        width: working.width,
-        height: height.clamp(1, working.height - top),
       );
     }
     final left = (working.width * options.cropLeft.clamp(0.0, 0.45)).round();
@@ -270,39 +267,70 @@ class OfflineOcrService {
         interpolation: image.Interpolation.linear,
       );
     }
-    if (upscaleForOcr && working.width < 1800) {
+    final sampledHexColors = _sampleSwatches(working);
+    final limit = options.maxWidth.clamp(1200, 2800);
+    final largestSide = working.width > working.height
+        ? working.width
+        : working.height;
+    if (largestSide > limit) {
       working = image.copyResize(
         working,
-        width: 1800,
-        interpolation: image.Interpolation.cubic,
-      );
-    } else if (options.maxWidth > 0 && working.width > options.maxWidth) {
-      working = image.copyResize(
-        working,
-        width: options.maxWidth,
+        width: working.width >= working.height ? limit : null,
+        height: working.height > working.width ? limit : null,
         interpolation: image.Interpolation.cubic,
       );
     }
-    final sampledHexColors = sampleColors
-        ? _sampleSwatches(working)
-        : const <String>[];
-    final normalized = image.adjustColor(
-      image.grayscale(working),
-      contrast: options.contrast,
+    final gray = image.grayscale(working);
+    final files = <String, bool>{};
+
+    Future<void> writePass(
+      String name,
+      image.Image pixels, {
+      bool headline = false,
+    }) async {
+      final output = File(path.join(directory, '$name.png'));
+      await output.writeAsBytes(image.encodePng(pixels, level: 1));
+      files[output.path] = headline;
+    }
+
+    await writePass(
+      'standard',
+      image.adjustColor(image.Image.from(gray), contrast: options.contrast),
     );
-    final directory =
-        await (temporaryDirectoryProvider?.call() ?? getTemporaryDirectory());
-    final normalizedFile = File(
-      path.join(
-        directory.path,
-        'filarithm_ocr_${DateTime.now().microsecondsSinceEpoch}.png',
-      ),
-    );
-    await normalizedFile.writeAsBytes(image.encodePng(normalized), flush: true);
-    return _PreparedOcrImage(normalizedFile, sampledHexColors);
+    if (accuracyBoost) {
+      // Apply the user's geometric corrections before enlarging the headline.
+      final headline = image.copyCrop(
+        gray,
+        x: 0,
+        y: 0,
+        width: gray.width,
+        height: (gray.height * 0.52).ceil(),
+      );
+      final headlineWidth = (gray.width * 1.6).round().clamp(gray.width, 2800);
+      final enlarged = image.copyResize(
+        headline,
+        width: headlineWidth,
+        interpolation: image.Interpolation.cubic,
+      );
+      await writePass(
+        'headline',
+        image.adjustColor(enlarged, contrast: options.contrast),
+        headline: true,
+      );
+      final sharpened = image.convolution(
+        image.Image.from(gray),
+        filter: const [0, -0.35, 0, -0.35, 2.4, -0.35, 0, -0.35, 0],
+      );
+      await writePass(
+        'sharpened',
+        image.adjustColor(sharpened, contrast: 1.45),
+      );
+      await writePass('low-contrast', gray);
+    }
+    return _PreparedOcrImages(files, sampledHexColors);
   }
 
-  List<String> _sampleSwatches(image.Image source) {
+  static List<String> _sampleSwatches(image.Image source) {
     final preview = image.copyResize(
       source,
       width: 64,
@@ -325,7 +353,7 @@ class OfflineOcrService {
     return [for (final entry in ranked.take(8)) _bucketHex(entry.key)];
   }
 
-  String _bucketHex(int key) {
+  static String _bucketHex(int key) {
     final red = ((key >> 6) & 7) * 32 + 16;
     final green = ((key >> 3) & 7) * 32 + 16;
     final blue = (key & 7) * 32 + 16;
@@ -334,9 +362,9 @@ class OfflineOcrService {
   }
 }
 
-class _PreparedOcrImage {
-  const _PreparedOcrImage(this.file, this.sampledHexColors);
+class _PreparedOcrImages {
+  const _PreparedOcrImages(this.files, this.sampledHexColors);
 
-  final File file;
+  final Map<String, bool> files;
   final List<String> sampledHexColors;
 }

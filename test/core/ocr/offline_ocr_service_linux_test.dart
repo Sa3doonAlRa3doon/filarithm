@@ -1,11 +1,18 @@
 import 'dart:io';
 
-import 'package:filarithm/core/ocr/ocr_post_processor.dart';
 import 'package:filarithm/core/ocr/offline_ocr_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final hasTesseract =
+      Platform.isLinux ||
+      (Platform.isWindows &&
+          (Platform.environment.containsKey('FILARITHM_TESSERACT_PATH') ||
+              File(r'C:\Program Files\Tesseract-OCR\tesseract.exe')
+                  .existsSync()));
+  final screenshot = Platform.environment['FILARITHM_CREALITY_OCR_FIXTURE'];
   test(
     'Tesseract reads slicer values across the preprocessing image matrix',
     () async {
@@ -16,7 +23,6 @@ void main() {
       final service = OfflineOcrService(
         temporaryDirectoryProvider: () async => temporaryDirectory,
       );
-      const postProcessor = OcrPostProcessor();
       final cases = <_OcrMatrixCase>[
         _OcrMatrixCase('light', _fixture()),
         _OcrMatrixCase('dark', _fixture(dark: true)),
@@ -28,6 +34,12 @@ void main() {
         _OcrMatrixCase('glare', _fixture(glare: true)),
         _OcrMatrixCase('resolution', image.copyResize(_fixture(), width: 720)),
         _OcrMatrixCase('ui-scale', image.copyResize(_fixture(), width: 1440)),
+        _OcrMatrixCase('defocus', image.gaussianBlur(_fixture(), radius: 2)),
+        _OcrMatrixCase(
+          'cropped',
+          _fixture(),
+          options: const OcrPreprocessOptions(cropRight: 0.32, cropTop: 0.08),
+        ),
       ];
 
       for (final fixture in cases) {
@@ -35,27 +47,58 @@ void main() {
           '${temporaryDirectory.path}${Platform.pathSeparator}${fixture.name}.png',
         );
         await source.writeAsBytes(image.encodePng(fixture.source));
-        final recognized = await service.recognize(
+        final parsed = await service.scan(
           source.path,
           options: fixture.options,
         );
-        final parsed = postProcessor.parse(recognized);
-        expect(
-          parsed.durationSeconds,
-          8130,
-          reason: '${fixture.name} OCR output: $recognized',
-        );
-        expect(
-          parsed.weightsMg,
-          contains(45200),
-          reason: '${fixture.name} OCR output: $recognized',
-        );
+        expect(parsed.durationSeconds, 8130, reason: parsed.rawText);
+        expect(parsed.weightsMg, [45200], reason: parsed.rawText);
       }
     },
-    skip: !Platform.isLinux
-        ? 'The production Tesseract process is exercised by Ubuntu CI.'
+    skip: !hasTesseract
+        ? 'Install Tesseract to run the production OCR image matrix.'
         : false,
     timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'reads the supplied Creality screenshot exactly',
+    () async {
+      final temporary = await Directory.systemTemp.createTemp(
+        'filarithm_real_ocr_',
+      );
+      addTearDown(() => temporary.delete(recursive: true));
+      final service = OfflineOcrService(
+        temporaryDirectoryProvider: () async => temporary,
+      );
+      final estimate = await service.scan(screenshot!);
+      expect(estimate.durationSeconds, 51300, reason: estimate.rawText);
+      expect(estimate.weightsMg, [524050], reason: estimate.rawText);
+      expect(await temporary.list().toList(), isEmpty);
+    },
+    skip: hasTesseract && screenshot != null
+        ? false
+        : 'Set the local screenshot fixture path.',
+  );
+
+  test(
+    'cleans up its temporary directory when an image cannot decode',
+    () async {
+      final temporary = await Directory.systemTemp.createTemp(
+        'filarithm_invalid_ocr_',
+      );
+      addTearDown(() => temporary.delete(recursive: true));
+      final invalid = await File.fromUri(temporary.uri.resolve('invalid.png'))
+          .writeAsString('not an image');
+      final service = OfflineOcrService(
+        temporaryDirectoryProvider: () async => temporary,
+      );
+      await expectLater(service.scan(invalid.path), throwsFormatException);
+      expect(await temporary.list().map((entry) => entry.path).toList(), [
+        invalid.path,
+      ]);
+    },
+    skip: !(Platform.isWindows || Platform.isLinux),
   );
 }
 
