@@ -48,13 +48,28 @@ class _FilarithmAppState extends State<FilarithmApp> {
         useMaterial3: true,
         colorScheme: scheme,
         scaffoldBackgroundColor: ink,
+        appBarTheme: const AppBarThemeData(backgroundColor: ink),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: navy,
+          indicatorColor: turquoise.withValues(alpha: .20),
+        ),
+        navigationRailTheme: NavigationRailThemeData(
+          backgroundColor: navy,
+          indicatorColor: turquoise.withValues(alpha: .20),
+        ),
         fontFamily: _locale.languageCode == 'ar'
             ? 'IBMPlexSansArabic'
             : 'IBMPlexSans',
-        cardTheme: const CardThemeData(
+        cardTheme: CardThemeData(
           margin: EdgeInsets.zero,
           elevation: 0,
-          color: Color(0xFF151F33),
+          color: const Color(0xFF151F33),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: .45),
+            ),
+          ),
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,

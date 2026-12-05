@@ -5,18 +5,22 @@ import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pasteboard/pasteboard.dart';
 
+import '../../core/database/app_database.dart' as db;
 import '../../core/ocr/ocr_post_processor.dart';
 import '../../core/ocr/offline_ocr_service.dart';
 import '../../core/domain/pricing_models.dart';
 import '../../core/pricing/scan_price_estimator.dart';
+import 'windows_region_picker.dart';
 
 class ScannerPage extends StatefulWidget {
-  const ScannerPage({super.key, this.active = true});
+  const ScannerPage({super.key, this.active = true, this.database});
 
   final bool active;
+  final db.AppDatabase? database;
 
   @override
   State<ScannerPage> createState() => _ScannerPageState();
@@ -24,23 +28,40 @@ class ScannerPage extends StatefulWidget {
 
 bool get _isDesktopOcrPlatform => Platform.isLinux || Platform.isWindows;
 
-class _ScannerPageState extends State<ScannerPage> {
+class _ScannerPageState extends State<ScannerPage> with WidgetsBindingObserver {
   final _service = const OfflineOcrService();
-  final _postProcessor = const OcrPostProcessor();
+  final _cameraPreviewKey = GlobalKey();
   CameraController? _camera;
   OcrEstimate? _estimate;
   bool _busy = false;
-  bool _confirmed = false;
+  bool _scanning = false;
+  bool _startingCamera = false;
+  bool _foreground = true;
+  bool _cameraControlBusy = false;
+  int _cameraGeneration = 0;
+  Offset? _focusPoint;
+  Future<void>? _cameraRelease;
+  bool _manual = false;
+  String? _lastImagePath;
+  String? _sourceName;
   String? _error;
   int _rotationDegrees = 0;
   double _cropPercent = 0;
   double _perspectiveInset = 0;
   double _contrast = 1.25;
+  bool _accuracyBoost = true;
+  FlashMode _flashMode = FlashMode.off;
+  double _minZoom = 1;
+  double _maxZoom = 1;
+  double _zoom = 1;
 
   @override
   void initState() {
     super.initState();
-    if (Platform.isAndroid && widget.active) unawaited(_initializeCamera());
+    if (Platform.isAndroid) {
+      WidgetsBinding.instance.addObserver(this);
+      if (widget.active) unawaited(_initializeCamera());
+    }
   }
 
   @override
@@ -56,75 +77,127 @@ class _ScannerPageState extends State<ScannerPage> {
 
   @override
   void dispose() {
-    _camera?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _cameraGeneration++;
+    unawaited(_releaseCamera(_camera));
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _foreground = true;
+      if (widget.active) unawaited(_initializeCamera());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _foreground = false;
+      unawaited(_disposeCamera());
+    }
+  }
+
   Future<void> _disposeCamera() async {
+    _cameraGeneration++;
     final previous = _camera;
-    _camera = null;
-    await previous?.dispose();
-    if (mounted) {
-      setState(() {
-        _error = null;
-        _busy = false;
-      });
+    setState(() {
+      _camera = null;
+      _focusPoint = null;
+    });
+    if (previous != null) {
+      _cameraRelease = _releaseCamera(previous);
+      await _cameraRelease;
+    }
+  }
+
+  Future<void> _releaseCamera(CameraController? controller) async {
+    try {
+      await controller?.dispose();
+    } on CameraException {
+      // A camera session may already have been closed by Android.
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cameraReady =
+        Platform.isAndroid &&
+        widget.active &&
+        _camera?.value.isInitialized == true;
     final content = ListView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.fromLTRB(18, 22, 18, 36),
       children: [
         Text(
-          'Offline slicer scanner',
-          style: Theme.of(context).textTheme.headlineMedium
-              ?.copyWith(fontWeight: FontWeight.w800),
+          'Scan to price',
+          style: theme.textTheme.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
         ),
         const SizedBox(height: 6),
         Text(
-          '${_service.engineName} · images stay on this device',
-          style: const TextStyle(color: Colors.white70),
+          'Read print time and filament from your slicer preview.',
+          style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
         ),
-        const SizedBox(height: 22),
-        if (Platform.isAndroid &&
-            widget.active &&
-            _camera?.value.isInitialized == true)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: AspectRatio(
-              aspectRatio: _camera!.value.aspectRatio,
-              child: CameraPreview(_camera!),
-            ),
-          )
-        else
-          Container(
-            height: 220,
-            decoration: BoxDecoration(
-              color: const Color(0xFF151F33),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: Colors.white12),
-            ),
-            child: const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.image_search, size: 52, color: Colors.white38),
-                  SizedBox(height: 12),
-                  Text('Choose a slicer screenshot or image'),
-                ],
+        const SizedBox(height: 18),
+        if (cameraReady) ...[
+          _buildCameraPreview(context),
+          const SizedBox(height: 12),
+        ],
+        _sourcePanel(context, cameraReady),
+        const SizedBox(height: 8),
+        if (cameraReady) ...[
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _cycleFlash,
+                icon: Icon(_flashIcon),
+                label: Text(_flashLabel),
               ),
-            ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Tap the preview to focus and set exposure',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
           ),
-        const SizedBox(height: 16),
+          if (_maxZoom > _minZoom)
+            Row(
+              children: [
+                const Icon(Icons.zoom_out, size: 18),
+                Expanded(
+                  child: Slider(
+                    value: _zoom,
+                    min: _minZoom,
+                    max: _maxZoom,
+                    onChanged: _busy ? null : _setZoom,
+                  ),
+                ),
+                const Icon(Icons.zoom_in, size: 18),
+                SizedBox(
+                  width: 42,
+                  child: Text('${_zoom.toStringAsFixed(1)}x'),
+                ),
+              ],
+            ),
+          const SizedBox(height: 8),
+        ],
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
           title: const Text('Image correction'),
-          subtitle: const Text(
-            'Crop, rotate, perspective, scale, grayscale and contrast run offline',
-          ),
           children: [
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _accuracyBoost,
+              title: const Text('Accuracy boost'),
+              subtitle: const Text(
+                'Compares standard, enlarged, sharpened and low-contrast readings',
+              ),
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() => _accuracyBoost = value),
+            ),
             DropdownButtonFormField<int>(
               initialValue: _rotationDegrees,
               decoration: const InputDecoration(labelText: 'Rotation'),
@@ -161,93 +234,250 @@ class _ScannerPageState extends State<ScannerPage> {
               (value) => setState(() => _contrast = value),
               _contrast.toStringAsFixed(2),
             ),
+            if (_lastImagePath != null)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => _process(
+                          _lastImagePath!,
+                          sourceName: _sourceName ?? 'Image',
+                          remember: true,
+                        ),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Rescan this image'),
+                ),
+              ),
           ],
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            if (Platform.isAndroid &&
-                widget.active &&
-                _camera?.value.isInitialized == true)
-              FilledButton.icon(
-                onPressed: _busy ? null : _capture,
-                icon: const Icon(Icons.camera_alt),
-                label: const Text('Capture result'),
-              ),
-            if (Platform.isAndroid &&
-                widget.active &&
-                _camera?.value.isInitialized != true)
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _initializeCamera,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Retry camera'),
-              ),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _chooseImage,
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-              label: const Text('Choose image'),
-            ),
-            if (_isDesktopOcrPlatform)
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _pasteImage,
-                icon: const Icon(Icons.content_paste),
-                label: const Text('Paste clipboard image'),
-              ),
-            if (_isDesktopOcrPlatform)
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _captureScreenRegion,
-                icon: const Icon(Icons.select_all),
-                label: const Text('Select screen region'),
-              ),
-            if (_busy) const CircularProgressIndicator(),
-          ],
-        ),
+        if (_busy) ...[
+          const SizedBox(height: 12),
+          const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          Text(_scanning ? 'Reading image offline…' : 'Getting image…'),
+        ],
         if (_error != null) ...[
           const SizedBox(height: 16),
-          Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _error!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
         ],
         if (_estimate != null) ...[
-          const SizedBox(height: 24),
-          _ResultCard(
-            key: ValueKey(_estimate),
-            estimate: _estimate!,
-            confirmed: _confirmed,
-            onConfirmed: () {
-              setState(() => _confirmed = true);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('OCR values confirmed and ready for pricing.'),
-                ),
-              );
-            },
+          const SizedBox(height: 14),
+          Visibility(
+            visible: !_busy,
+            maintainState: true,
+            child: _ResultCard(
+              key: ValueKey(_estimate),
+              estimate: _estimate!,
+              manual: _manual,
+              sourceName: _sourceName,
+              database: widget.database,
+            ),
           ),
         ],
       ],
     );
-    if (!_isDesktopOcrPlatform) return content;
+    final centered = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1040),
+        child: content,
+      ),
+    );
+    if (!_isDesktopOcrPlatform) return centered;
     return DropTarget(
       onDragDone: (detail) async {
-        if (detail.files.isNotEmpty) await _process(detail.files.first.path);
+        if (!_busy && detail.files.isNotEmpty) {
+          await _scanFile(detail.files.first);
+        }
       },
-      child: content,
+      child: centered,
+    );
+  }
+
+  Widget _sourcePanel(BuildContext context, bool cameraReady) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Color.lerp(scheme.surface, scheme.secondary, .06),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.document_scanner_outlined, color: scheme.secondary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Print measurements',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                const Tooltip(
+                  message: 'Images are processed on this device',
+                  child: Icon(Icons.lock_outline, size: 18),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _isDesktopOcrPlatform
+                  ? 'Drop an image, browse files, or capture part of your screen.'
+                  : 'Frame the slicer totals or choose a saved screenshot.',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (cameraReady)
+                  FilledButton.icon(
+                    onPressed: _busy || _cameraControlBusy ? null : _capture,
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    label: const Text('Capture result'),
+                  ),
+                if (!cameraReady && Platform.isAndroid && widget.active)
+                  OutlinedButton.icon(
+                    onPressed: _busy || _startingCamera
+                        ? null
+                        : _initializeCamera,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Retry camera'),
+                  ),
+                if (cameraReady)
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _chooseImage,
+                    icon: const Icon(Icons.image_outlined),
+                    label: const Text('Choose image'),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _chooseImage,
+                    icon: const Icon(Icons.image_outlined),
+                    label: const Text('Choose image'),
+                  ),
+                if (_isDesktopOcrPlatform) ...[
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _pasteImage,
+                    icon: const Icon(Icons.content_paste),
+                    label: const Text('Paste image'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _captureScreenRegion,
+                    icon: const Icon(Icons.crop),
+                    label: const Text('Select screen region'),
+                  ),
+                ],
+                TextButton.icon(
+                  onPressed: _busy ? null : _startManual,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Enter manually'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _startManual() {
+    setState(() {
+      _lastImagePath = null;
+      _sourceName = null;
+      _error = null;
+      _manual = true;
+      _estimate = OcrEstimate(
+        rawText: '',
+        durationSeconds: null,
+        weightsMg: [],
+        confidenceBasisPoints: 0,
+      );
+    });
+  }
+
+  Widget _buildCameraPreview(BuildContext context) {
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: (screenHeight * 0.53).clamp(160.0, 460.0),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: GestureDetector(
+            key: _cameraPreviewKey,
+            behavior: HitTestBehavior.opaque,
+            onTapDown: _busy ? null : _focusCamera,
+            child: CameraPreview(
+              _camera!,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final point = _focusPoint;
+                  return Stack(
+                    children: [
+                      if (point != null)
+                        Positioned(
+                          left: point.dx * constraints.maxWidth - 18,
+                          top: point.dy * constraints.maxHeight - 18,
+                          child: const Icon(
+                            Icons.center_focus_strong,
+                            size: 36,
+                            color: Colors.white,
+                          ),
+                        ),
+                      const Positioned(
+                        left: 10,
+                        right: 10,
+                        bottom: 10,
+                        child: Text(
+                          'Fill the frame with the slicer totals',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white,
+                            backgroundColor: Colors.black54,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
   Future<void> _initializeCamera() async {
-    if (!widget.active) return;
-    final previous = _camera;
-    _camera = null;
-    await previous?.dispose();
-    if (mounted) {
-      setState(() {
-        _busy = true;
-        _error = null;
-      });
+    if (!mounted ||
+        !widget.active ||
+        !_foreground ||
+        _startingCamera ||
+        _camera != null) {
+      return;
     }
+    final generation = _cameraGeneration;
+    setState(() {
+      _startingCamera = true;
+      _error = null;
+    });
     CameraController? controller;
     try {
+      await _cameraRelease;
       final devices = await availableCameras();
       if (devices.isEmpty) {
         throw StateError('No camera was reported by Android.');
@@ -256,36 +486,174 @@ class _ScannerPageState extends State<ScannerPage> {
         (device) => device.lensDirection == CameraLensDirection.back,
         orElse: () => devices.first,
       );
+      // Prefer a high-resolution still so small slicer labels survive the
+      // camera capture. Some Huawei devices reject high stream sizes, so keep
+      // a deterministic medium-resolution fallback instead of failing camera
+      // startup entirely.
       controller = CameraController(
         selected,
-        // Medium is sufficient for slicer text and avoids initialization
-        // failures on devices that reject the highest stream size.
-        ResolutionPreset.medium,
+        ResolutionPreset.high,
         enableAudio: false,
       );
-      await controller.initialize();
-      if (!mounted || !widget.active) {
-        await controller.dispose();
-        controller = null;
+      try {
+        await controller.initialize();
+      } on CameraException {
+        await _releaseCamera(controller);
+        controller = CameraController(
+          selected,
+          ResolutionPreset.medium,
+          enableAudio: false,
+        );
+        await controller.initialize();
+      }
+      await _tryCameraControl(() => controller!.setFocusMode(FocusMode.auto));
+      await _tryCameraControl(() => controller!.setFlashMode(FlashMode.off));
+      var minZoom = 1.0;
+      var maxZoom = 1.0;
+      await _tryCameraControl(() async {
+        final camera = controller!;
+        final lower = await camera.getMinZoomLevel();
+        final upper = await camera.getMaxZoomLevel();
+        await camera.setZoomLevel(1.0.clamp(lower, upper).toDouble());
+        minZoom = lower;
+        maxZoom = upper;
+      });
+      if (!mounted ||
+          !widget.active ||
+          !_foreground ||
+          generation != _cameraGeneration) {
         return;
       }
       setState(() {
         _camera = controller;
+        _flashMode = FlashMode.off;
+        _minZoom = minZoom;
+        _maxZoom = maxZoom;
+        _zoom = 1.0.clamp(minZoom, maxZoom).toDouble();
         _error = null;
       });
       controller = null;
     } catch (error) {
-      if (mounted) setState(() => _error = 'Camera unavailable: $error');
+      if (mounted && generation == _cameraGeneration) {
+        setState(() => _error = 'Camera unavailable: $error');
+      }
     } finally {
-      await controller?.dispose();
-      if (mounted) setState(() => _busy = false);
+      await _releaseCamera(controller);
+      if (mounted) {
+        setState(() => _startingCamera = false);
+        if (generation != _cameraGeneration) unawaited(_initializeCamera());
+      }
+    }
+  }
+
+  Future<void> _tryCameraControl(Future<void> Function() change) async {
+    try {
+      await change();
+    } on CameraException {
+      // Vendor camera implementations can omit individual controls.
+    }
+  }
+
+  IconData get _flashIcon {
+    switch (_flashMode) {
+      case FlashMode.torch:
+        return Icons.flash_on;
+      case FlashMode.auto:
+        return Icons.flash_auto;
+      case FlashMode.always:
+        return Icons.flash_on;
+      case FlashMode.off:
+        return Icons.flash_off;
+    }
+  }
+
+  String get _flashLabel {
+    switch (_flashMode) {
+      case FlashMode.torch:
+        return 'Torch';
+      case FlashMode.auto:
+        return 'Flash auto';
+      case FlashMode.always:
+        return 'Flash on';
+      case FlashMode.off:
+        return 'Flash off';
+    }
+  }
+
+  Future<void> _cycleFlash() async {
+    final camera = _camera;
+    if (camera == null) return;
+    final next = switch (_flashMode) {
+      FlashMode.off => FlashMode.auto,
+      FlashMode.auto => FlashMode.torch,
+      FlashMode.torch => FlashMode.off,
+      FlashMode.always => FlashMode.off,
+    };
+    try {
+      await camera.setFlashMode(next);
+      if (mounted) setState(() => _flashMode = next);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Flash control is unavailable: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _setZoom(double value) async {
+    final camera = _camera;
+    if (camera == null) return;
+    try {
+      await camera.setZoomLevel(value);
+      if (mounted) setState(() => _zoom = value);
+    } catch (_) {
+      // A camera can expose zoom levels but reject a value while switching
+      // lenses. Keep the last accepted zoom and leave capture available.
+    }
+  }
+
+  Future<void> _focusCamera(TapDownDetails details) async {
+    final camera = _camera;
+    if (_busy ||
+        _cameraControlBusy ||
+        camera == null ||
+        !camera.value.isInitialized) {
+      return;
+    }
+    final renderBox =
+        _cameraPreviewKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null) return;
+    final local = renderBox.globalToLocal(details.globalPosition);
+    final previewWidth = renderBox.size.width;
+    final previewHeight = renderBox.size.height;
+    if (previewWidth <= 0 || previewHeight <= 0) return;
+    final point = Offset(
+      (local.dx / previewWidth).clamp(0.0, 1.0),
+      (local.dy / previewHeight).clamp(0.0, 1.0),
+    );
+    setState(() {
+      _cameraControlBusy = true;
+      _focusPoint = point;
+    });
+    try {
+      await _tryCameraControl(() => camera.setFocusPoint(point));
+      await _tryCameraControl(() => camera.setExposurePoint(point));
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    } finally {
+      if (mounted) setState(() => _cameraControlBusy = false);
     }
   }
 
   Future<void> _capture() async {
     final camera = _camera;
     if (camera == null) return;
-    if (!camera.value.isInitialized || camera.value.isTakingPicture) return;
+    if (_busy ||
+        _cameraControlBusy ||
+        !camera.value.isInitialized ||
+        camera.value.isTakingPicture) {
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -293,7 +661,7 @@ class _ScannerPageState extends State<ScannerPage> {
     XFile? image;
     try {
       image = await camera.takePicture();
-      await _process(image.path);
+      await _process(image.path, sourceName: 'Camera capture');
     } catch (error) {
       if (mounted) setState(() => _error = 'Camera capture failed: $error');
     } finally {
@@ -311,8 +679,11 @@ class _ScannerPageState extends State<ScannerPage> {
       extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'],
     );
     final file = await openFile(acceptedTypeGroups: [images]);
-    if (file != null) await _process(file.path);
+    if (file != null) await _scanFile(file);
   }
+
+  Future<void> _scanFile(XFile file) =>
+      _process(file.path, sourceName: file.name, remember: true);
 
   Future<void> _pasteImage() async {
     final temporary = File(
@@ -336,7 +707,7 @@ class _ScannerPageState extends State<ScannerPage> {
         }
         await temporary.writeAsBytes(bytes, flush: true);
       }
-      await _process(temporary.path);
+      await _process(temporary.path, sourceName: 'Clipboard image');
     } finally {
       if (await temporary.exists()) await temporary.delete();
     }
@@ -352,19 +723,13 @@ class _ScannerPageState extends State<ScannerPage> {
     });
     try {
       if (Platform.isWindows) {
-        if (!await _captureWindowsRegion(temporary.path)) {
-          if (mounted) {
-            setState(
-              () =>
-                  _error = 'Screen selection was canceled or copied no image.',
-            );
-          }
-          return;
-        }
+        final crop = await chooseWindowsRegion(context);
+        if (crop == null) return;
+        await temporary.writeAsBytes(crop, flush: true);
       } else {
         await _captureLinuxRegion(temporary.path);
       }
-      await _process(temporary.path);
+      await _process(temporary.path, sourceName: 'Screen region');
     } catch (error) {
       if (mounted) setState(() => _error = 'Screen capture failed: $error');
     } finally {
@@ -373,33 +738,36 @@ class _ScannerPageState extends State<ScannerPage> {
     }
   }
 
-  Future<bool> _saveWindowsClipboardImage(
-    String outputPath, {
-    bool wait = false,
-  }) async {
+  Future<bool> _saveWindowsClipboardImage(String outputPath) async {
     final escapedPath = outputPath.replaceAll("'", "''");
     final script =
         '''
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 \$output = '$escapedPath'
-\$deadline = [DateTime]::UtcNow.AddSeconds(${wait ? 30 : 0})
-do {
-  \$image = [System.Windows.Forms.Clipboard]::GetImage()
-  if (\$null -ne \$image) {
-    try {
-      \$image.Save(\$output, [System.Drawing.Imaging.ImageFormat]::Png)
-      exit 0
-    } finally {
-      \$image.Dispose()
-    }
+\$image = [System.Windows.Forms.Clipboard]::GetImage()
+if (\$null -ne \$image) {
+  try {
+    \$image.Save(\$output, [System.Drawing.Imaging.ImageFormat]::Png)
+    exit 0
+  } finally {
+    \$image.Dispose()
   }
-  if (-not $wait) { break }
-  Start-Sleep -Milliseconds 200
-} while ([DateTime]::UtcNow -lt \$deadline)
+}
 exit 4
 ''';
-    final encoded = base64Encode(utf8.encode(script));
+    return _runWindowsCaptureCommand(script, outputPath);
+  }
+
+  Future<bool> _runWindowsCaptureCommand(
+    String script,
+    String outputPath,
+  ) async {
+    // Windows PowerShell's EncodedCommand takes UTF-16LE, including for paths
+    // with non-ASCII file names.
+    final encoded = base64Encode([
+      for (final unit in script.codeUnits) ...[unit & 0xFF, unit >> 8],
+    ]);
     try {
       final result = await Process.run('powershell.exe', [
         '-NoProfile',
@@ -409,67 +777,6 @@ exit 4
         encoded,
       ]);
       return result.exitCode == 0 && await File(outputPath).exists();
-    } on ProcessException {
-      return false;
-    }
-  }
-
-  Future<bool> _captureWindowsRegion(String outputPath) async {
-    final escapedPath = outputPath.replaceAll("'", "''");
-    final script =
-        '''
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public static class FilarithmWindow {
-  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-}
-"@
-\$output = '$escapedPath'
-\$owner = Get-Process -Id $pid
-\$handle = \$owner.MainWindowHandle
-[FilarithmWindow]::ShowWindowAsync(\$handle, 6) | Out-Null
-Start-Sleep -Milliseconds 350
-Start-Process 'ms-screenclip:'
-\$deadline = [DateTime]::UtcNow.AddSeconds(30)
-do {
-  \$image = [System.Windows.Forms.Clipboard]::GetImage()
-  if (\$null -ne \$image) {
-    try {
-      \$image.Save(\$output, [System.Drawing.Imaging.ImageFormat]::Png)
-      [FilarithmWindow]::ShowWindowAsync(\$handle, 9) | Out-Null
-      [FilarithmWindow]::SetForegroundWindow(\$handle) | Out-Null
-      exit 0
-    } finally {
-      \$image.Dispose()
-    }
-  }
-  Start-Sleep -Milliseconds 200
-} while ([DateTime]::UtcNow -lt \$deadline)
-[FilarithmWindow]::ShowWindowAsync(\$handle, 9) | Out-Null
-[FilarithmWindow]::SetForegroundWindow(\$handle) | Out-Null
-exit 4
-''';
-    final encoded = base64Encode(utf8.encode(script));
-    try {
-      final existing = File(outputPath);
-      if (await existing.exists()) await existing.delete();
-      await Process.start('powershell.exe', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-STA',
-        '-EncodedCommand',
-        encoded,
-      ], mode: ProcessStartMode.detached);
-      final deadline = DateTime.now().add(const Duration(seconds: 35));
-      while (DateTime.now().isBefore(deadline)) {
-        if (await File(outputPath).exists()) return true;
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-      }
-      return false;
     } on ProcessException {
       return false;
     }
@@ -495,35 +802,43 @@ exit 4
     );
   }
 
-  Future<void> _process(String path) async {
+  Future<void> _process(
+    String path, {
+    required String sourceName,
+    bool remember = false,
+  }) async {
+    if (!mounted || _scanning) return;
+    _scanning = true;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final result = await _service.recognizeDetailed(
+      final options = OcrPreprocessOptions(
+        rotationDegrees: _rotationDegrees.toDouble(),
+        cropLeft: _cropPercent,
+        cropTop: _cropPercent,
+        cropRight: _cropPercent,
+        cropBottom: _cropPercent,
+        perspectiveTopInset: _perspectiveInset,
+        contrast: _contrast,
+      );
+      final estimate = await _service.scan(
         path,
-        options: OcrPreprocessOptions(
-          rotationDegrees: _rotationDegrees.toDouble(),
-          cropLeft: _cropPercent,
-          cropTop: _cropPercent,
-          cropRight: _cropPercent,
-          cropBottom: _cropPercent,
-          perspectiveTopInset: _perspectiveInset,
-          contrast: _contrast,
-        ),
+        options: options,
+        accuracyBoost: _accuracyBoost,
       );
       if (!mounted) return;
       setState(() {
-        _estimate = _postProcessor.parse(
-          result.text,
-          sampledHexColors: result.sampledHexColors,
-        );
-        _confirmed = false;
+        _estimate = estimate;
+        _sourceName = sourceName;
+        _manual = false;
+        _lastImagePath = remember ? path : null;
       });
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
+      _scanning = false;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -556,14 +871,16 @@ exit 4
 class _ResultCard extends StatefulWidget {
   const _ResultCard({
     required this.estimate,
-    required this.confirmed,
-    required this.onConfirmed,
+    required this.manual,
+    this.sourceName,
+    this.database,
     super.key,
   });
 
   final OcrEstimate estimate;
-  final bool confirmed;
-  final VoidCallback onConfirmed;
+  final bool manual;
+  final String? sourceName;
+  final db.AppDatabase? database;
 
   @override
   State<_ResultCard> createState() => _ResultCardState();
@@ -571,9 +888,7 @@ class _ResultCard extends StatefulWidget {
 
 class _ResultCardState extends State<_ResultCard> {
   late final TextEditingController _duration;
-  late final List<TextEditingController> _weights;
-  late final List<TextEditingController> _colors;
-  late final List<TextEditingController> _spoolPrices;
+  late final List<_ScanMaterialRow> _materials;
   late final TextEditingController _electricityRate;
   late final TextEditingController _laborRate;
   late final TextEditingController _machineRate;
@@ -581,6 +896,7 @@ class _ResultCardState extends State<_ResultCard> {
   late final TextEditingController _failurePercent;
   late final TextEditingController _marginPercent;
   late final TextEditingController _batchQuantity;
+  final _plateRuns = TextEditingController(text: '1');
   late final TextEditingController _vatPercent;
   late final TextEditingController _minimumOrder;
   late final TextEditingController _setupMinutes;
@@ -590,6 +906,8 @@ class _ResultCardState extends State<_ResultCard> {
   late final TextEditingController _shipping;
   String? _validation;
   PriceBreakdown? _scanPrice;
+  bool _reviewed = false;
+  final _priceKey = GlobalKey();
 
   @override
   void initState() {
@@ -600,23 +918,17 @@ class _ResultCardState extends State<_ResultCard> {
           ? ''
           : '${(seconds ~/ 3600).toString().padLeft(2, '0')}:${((seconds % 3600) ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}',
     );
-    _weights = [
-      for (final weight in widget.estimate.weightsMg)
-        TextEditingController(text: (weight / 1000).toStringAsFixed(2)),
-    ];
-    _colors = [
-      for (var index = 0; index < _weights.length; index++)
-        TextEditingController(
-          text: index < widget.estimate.materials.length
+    _materials = [
+      for (var index = 0; index < widget.estimate.weightsMg.length; index++)
+        _ScanMaterialRow(
+          grams: _decimal(widget.estimate.weightsMg[index] / 1000, 3),
+          color: index < widget.estimate.materials.length
               ? widget.estimate.materials[index].colorHex ??
                     widget.estimate.materials[index].colorName ??
                     ''
               : '',
         ),
-    ];
-    _spoolPrices = [
-      for (var index = 0; index < _weights.length; index++)
-        TextEditingController(text: '80'),
+      if (widget.estimate.weightsMg.isEmpty) _ScanMaterialRow(),
     ];
     _electricityRate = TextEditingController(text: '0.30');
     _laborRate = TextEditingController(text: '30');
@@ -637,8 +949,8 @@ class _ResultCardState extends State<_ResultCard> {
   @override
   void dispose() {
     _duration.dispose();
-    for (final controller in [..._weights, ..._colors, ..._spoolPrices]) {
-      controller.dispose();
+    for (final material in _materials) {
+      material.dispose();
     }
     for (final controller in [
       _electricityRate,
@@ -648,6 +960,7 @@ class _ResultCardState extends State<_ResultCard> {
       _failurePercent,
       _marginPercent,
       _batchQuantity,
+      _plateRuns,
       _vatPercent,
       _minimumOrder,
       _setupMinutes,
@@ -663,241 +976,356 @@ class _ResultCardState extends State<_ResultCard> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final price = _scanPrice;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  'Confirm detected values',
-                  style: Theme.of(context).textTheme.titleLarge,
+                  widget.manual ? 'Manual estimate' : 'Confirm detected values',
+                  style: theme.textTheme.titleLarge,
                 ),
-                const Spacer(),
                 Chip(
                   avatar: Icon(
-                    widget.confirmed
+                    _reviewed
                         ? Icons.verified_outlined
-                        : Icons.warning_amber,
+                        : Icons.fact_check_outlined,
                     size: 17,
                   ),
-                  label: Text(
-                    widget.confirmed ? 'Confirmed' : 'Confirmation required',
-                  ),
+                  label: Text(_reviewed ? 'Reviewed' : 'Review details'),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _duration,
-              decoration: const InputDecoration(
-                labelText: 'Confirmed print time',
-                hintText: 'HH:MM:SS',
+            if (widget.sourceName case final source?)
+              Text(source, style: TextStyle(color: scheme.onSurfaceVariant)),
+            if (widget.estimate.measurementsDisagree)
+              _reviewNote(
+                'Some readings disagree. Check the time and grams in the slicer.',
+                Icons.warning_amber,
               ),
-              onChanged: (_) {
-                if (_scanPrice != null) _recalculatePrice(showError: false);
-              },
+            if (!widget.manual && widget.estimate.weightsMg.isEmpty)
+              _reviewNote(
+                'Weight was unreadable. Enter the filament grams below or rescan.',
+                Icons.info_outline,
+              ),
+            if (!widget.manual && widget.estimate.durationSeconds == null)
+              _reviewNote(
+                'Time was unreadable. Enter the slicer time below or rescan.',
+                Icons.info_outline,
+              ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                SizedBox(
+                  width: 212,
+                  child: TextField(
+                    controller: _duration,
+                    decoration: const InputDecoration(
+                      labelText: 'Print time per plate',
+                      hintText: 'HH:MM:SS or 2h15m',
+                    ),
+                    onChanged: (_) => _invalidatePrice(),
+                  ),
+                ),
+                _pricingField(
+                  _batchQuantity,
+                  'Units per plate',
+                  'units',
+                  integer: true,
+                ),
+                _pricingField(
+                  _plateRuns,
+                  'Print runs',
+                  'plates',
+                  integer: true,
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            for (var index = 0; index < _weights.length; index++) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _weights[index],
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: _isCrealityTotal(index)
-                            ? 'Total filament'
-                            : 'Tool ${index + 1} filament',
-                        suffixText: 'g',
-                      ),
-                      onChanged: (_) {
-                        if (_scanPrice != null) {
-                          _recalculatePrice(showError: false);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: _colors[index],
-                      decoration: const InputDecoration(
-                        labelText: 'Color / hex (optional)',
-                        hintText: 'Black or #101010',
-                      ),
-                      onChanged: (_) {
-                        if (_scanPrice != null) {
-                          _recalculatePrice(showError: false);
-                        }
-                      },
-                    ),
-                  ),
-                ],
+            const SizedBox(height: 6),
+            Text(
+              'Each run repeats the time and grams shown for one plate.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _spoolPrices[index],
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'This color spool price',
-                  prefixText: 'AED ',
-                  suffixText: '/ kg',
-                ),
-                onChanged: (_) {
-                  if (_scanPrice != null) {
-                    _recalculatePrice(showError: false);
-                  }
-                },
-              ),
-              const SizedBox(height: 12),
-            ],
+            ),
+            const SizedBox(height: 16),
+            for (var index = 0; index < _materials.length; index++)
+              _buildMaterial(context, index, _materials[index]),
             OutlinedButton.icon(
               onPressed: _addMaterialRow,
               icon: const Icon(Icons.add_circle_outline),
-              label: const Text('Add another color / spool'),
+              label: const Text('Add filament color'),
             ),
             if (_hasCrealityTotal)
-              const Text(
-                'Creality Line Type rows detected: the total above is used once; row weights are not separate spools.',
-                style: TextStyle(color: Colors.white70),
-              ),
-            if (_weights.isEmpty)
-              const Text(
-                'No filament weight was recognized. Scan again or use manual entry.',
-                style: TextStyle(color: Colors.redAccent),
+              _reviewNote(
+                'Creality line types are already included. If you add colors, split the scanned total across the rows.',
+                Icons.info_outline,
               ),
             if (widget.estimate.sampledHexColors.isNotEmpty)
-              Text(
-                'Sampled swatches: ${widget.estimate.sampledHexColors.join(', ')}',
-                style: Theme.of(context).textTheme.bodySmall,
+              _reviewNote(
+                'Possible swatches: ${widget.estimate.sampledHexColors.join(', ')}',
+                Icons.palette_outlined,
               ),
-            if (_validation != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  _validation!,
-                  style: const TextStyle(color: Colors.redAccent),
-                ),
-              ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: widget.confirmed ? null : _confirm,
-              icon: const Icon(Icons.check_circle_outline),
-              label: const Text('Confirm and calculate price'),
-            ),
-            if (_scanPrice != null) ...[
-              const SizedBox(height: 18),
-              _ScanPriceCard(breakdown: _scanPrice!),
-              const SizedBox(height: 8),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text('Adjust quick-price assumptions'),
-                subtitle: const Text(
-                  'Change these values and the scanned price updates instantly.',
-                ),
-                children: [
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      _pricingField(
-                        _batchQuantity,
-                        'Batch quantity',
-                        'finished units',
-                        integer: true,
-                      ),
-                      _pricingField(
-                        _electricityRate,
-                        'Electricity',
-                        'AED / kWh',
-                      ),
-                      _pricingField(_laborRate, 'Labour rate', 'AED / hour'),
-                      _pricingField(_machineRate, 'Machine rate', 'AED / hour'),
-                      _pricingField(_printerWatts, 'Printer power', 'W'),
-                      _pricingField(_failurePercent, 'Failure allowance', '%'),
-                      _pricingField(_marginPercent, 'Target margin', '%'),
-                      _pricingField(_vatPercent, 'UAE VAT', '%'),
-                      _pricingField(_minimumOrder, 'Minimum order', 'AED'),
-                      _pricingField(_setupMinutes, 'Setup labour', 'minutes'),
-                      _pricingField(
-                        _finishingMinutes,
-                        'Finishing / unit',
-                        'minutes',
-                      ),
-                      _pricingField(_unitPackaging, 'Packaging / unit', 'AED'),
-                      _pricingField(_orderPackaging, 'Order packaging', 'AED'),
-                      _pricingField(_shipping, 'Shipping', 'AED'),
-                    ],
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: _resetPricingDefaults,
-                      icon: const Icon(Icons.restart_alt),
-                      label: const Text('Reset defaults'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              title: const Text('Recognized text'),
+              title: const Text('Production rates and extras'),
+              subtitle: const Text(
+                'Check the starting rates before using the estimate',
+              ),
               children: [
-                SelectableText(
-                  widget.estimate.rawText,
-                  style: const TextStyle(fontFamily: 'monospace'),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    _pricingField(_electricityRate, 'Electricity', 'AED / kWh'),
+                    _pricingField(_laborRate, 'Labour rate', 'AED / hour'),
+                    _pricingField(_machineRate, 'Machine rate', 'AED / hour'),
+                    _pricingField(_printerWatts, 'Printer power', 'W'),
+                    _pricingField(_failurePercent, 'Failure allowance', '%'),
+                    _pricingField(_marginPercent, 'Target margin', '%'),
+                    _pricingField(_vatPercent, 'VAT', '%'),
+                    _pricingField(_minimumOrder, 'Minimum order', 'AED'),
+                    _pricingField(_setupMinutes, 'Setup labour', 'minutes'),
+                    _pricingField(
+                      _finishingMinutes,
+                      'Finishing / unit',
+                      'minutes',
+                    ),
+                    _pricingField(_unitPackaging, 'Packaging / unit', 'AED'),
+                    _pricingField(_orderPackaging, 'Order packaging', 'AED'),
+                    _pricingField(_shipping, 'Shipping', 'AED'),
+                  ],
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: _resetPricingDefaults,
+                    icon: const Icon(Icons.restart_alt),
+                    label: const Text('Reset production rates'),
+                  ),
                 ),
               ],
             ),
+            if (widget.estimate.rawText.trim().isNotEmpty)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('Recognized text'),
+                children: [SelectableText(widget.estimate.rawText)],
+              ),
+            if (_validation != null)
+              Semantics(
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    _validation!,
+                    style: TextStyle(color: scheme.error),
+                  ),
+                ),
+              ),
+            FilledButton.icon(
+              onPressed: price == null ? () => _recalculatePrice() : null,
+              icon: const Icon(Icons.calculate_outlined),
+              label: Text(
+                widget.manual
+                    ? 'Calculate price'
+                    : 'Confirm and calculate price',
+              ),
+            ),
+            if (price != null) ...[
+              const SizedBox(height: 12),
+              _ScanPriceCard(key: _priceKey, breakdown: price),
+            ],
           ],
         ),
       ),
     );
   }
 
-  void _confirm() {
-    final validClock = RegExp(r'^\d{1,3}:\d{2}:\d{2}$')
-        .hasMatch(_duration.text.trim());
-    if (!validClock || _weights.isEmpty) {
-      setState(
-        () => _validation = 'Enter a valid time and at least one weight.',
-      );
-      return;
-    }
-    for (var index = 0; index < _weights.length; index++) {
-      final weight = double.tryParse(_weights[index].text.trim());
-      if (weight == null || weight < 0) {
-        setState(
-          () =>
-              _validation = 'Tool ${index + 1} needs a valid filament weight.',
-        );
-        return;
-      }
-    }
-    try {
-      if (!_recalculatePrice()) return;
-    } catch (error) {
-      setState(() => _validation = error.toString());
-      return;
-    }
-    widget.onConfirmed();
+  Widget _reviewNote(String message, IconData icon) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: Theme.of(context).colorScheme.secondary),
+          const SizedBox(width: 8),
+          Expanded(child: Text(message)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context, int index, _ScanMaterialRow row) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: ObjectKey(row),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Color.lerp(scheme.surface, scheme.secondary, .035),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Filament ${index + 1}',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              if (_materials.length > 1)
+                IconButton(
+                  onPressed: () => _removeMaterial(row),
+                  tooltip: 'Remove filament ${index + 1}',
+                  icon: const Icon(Icons.close, size: 18),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              SizedBox(
+                width: 160,
+                child: TextField(
+                  controller: row.grams,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: _hasCrealityTotal && _materials.length == 1
+                        ? 'Total filament'
+                        : 'Filament weight',
+                    suffixText: 'g',
+                  ),
+                  onChanged: (_) => _invalidatePrice(),
+                ),
+              ),
+              SizedBox(
+                width: 180,
+                child: TextField(
+                  controller: row.color,
+                  decoration: const InputDecoration(
+                    labelText: 'Color (optional)',
+                  ),
+                  onChanged: (_) => _invalidatePrice(),
+                ),
+              ),
+              _pricingField(row.rate, 'Filament price', 'AED / kg'),
+            ],
+          ),
+          if (widget.database != null)
+            TextButton.icon(
+              onPressed: () => _pickMaterial(row),
+              icon: const Icon(Icons.inventory_2_outlined, size: 18),
+              label: const Text('Use saved material'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickMaterial(_ScanMaterialRow row) async {
+    final database = widget.database;
+    if (database == null) return;
+    final profiles = await showDialog<db.MaterialProfile>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Choose a saved material'),
+        children: [
+          FutureBuilder(
+            future: database.select(database.materialProfiles).get(),
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'Saved materials could not be loaded. Enter your price manually.',
+                  ),
+                );
+              }
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final materials =
+                  snapshot.data!
+                      .where(
+                        (item) =>
+                            item.nominalMassMg > 0 &&
+                            item.spoolPriceMicros >= 0,
+                      )
+                      .toList()
+                    ..sort(
+                      (a, b) =>
+                          a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+                    );
+              if (materials.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'Add a priced material in Inventory to use it here.',
+                  ),
+                );
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final item in materials)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(context, item),
+                      child: Text(
+                        '${item.name} · ${_decimal(item.spoolPriceMicros / item.nominalMassMg, 2)} AED/kg',
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+    if (!mounted || profiles == null || !_materials.contains(row)) return;
+    row.color.text = profiles.name;
+    row.rate.text = _decimal(
+      profiles.spoolPriceMicros / profiles.nominalMassMg,
+      6,
+    );
+    _invalidatePrice();
   }
 
   void _addMaterialRow() {
+    setState(() => _materials.add(_ScanMaterialRow()));
+    _invalidatePrice();
+  }
+
+  void _removeMaterial(_ScanMaterialRow row) {
+    if (_materials.length < 2) return;
+    setState(() => _materials.remove(row));
+    _invalidatePrice();
+    WidgetsBinding.instance.addPostFrameCallback((_) => row.dispose());
+  }
+
+  void _invalidatePrice() {
     setState(() {
-      _weights.add(TextEditingController());
-      _colors.add(TextEditingController());
-      _spoolPrices.add(TextEditingController(text: '80'));
+      _reviewed = false;
+      _scanPrice = null;
       _validation = null;
     });
   }
@@ -915,32 +1343,48 @@ class _ResultCardState extends State<_ResultCard> {
         keyboardType: TextInputType.numberWithOptions(decimal: !integer),
         decoration: InputDecoration(labelText: label, suffixText: suffix),
         onChanged: (_) {
-          if (_scanPrice != null) _recalculatePrice(showError: false);
+          if (_reviewed) _recalculatePrice();
         },
       ),
     );
   }
 
-  bool _recalculatePrice({bool showError = true}) {
+  void _recalculatePrice() {
+    final jumpToPrice = !_reviewed;
     try {
+      final seconds = _parseDuration(_duration.text.trim());
+      if (seconds == null) {
+        throw const FormatException(
+          'Enter a valid print time, such as 02:15:00 or 2h15m.',
+        );
+      }
+      final weights = [
+        for (var index = 0; index < _materials.length; index++)
+          _grams(_materials[index], index),
+      ];
+      final sum = weights.fold<double>(0, (total, value) => total + value);
+      if (sum <= 0) {
+        throw const FormatException('Enter a filament weight above zero.');
+      }
+      if (_hasCrealityTotal && weights.length > 1) {
+        final scanned = widget.estimate.weightsMg.single / 1000;
+        if ((weights.first - scanned).abs() < 0.0005 &&
+            sum > scanned + 0.0005) {
+          throw const FormatException(
+            'The first row still contains the entire Creality total. Split that weight across your colors.',
+          );
+        }
+      }
       final price = const ScanPriceEstimator().calculate(
         estimate: widget.estimate,
-        durationSeconds: _parseDuration(_duration.text.trim()),
-        weightsGrams: [
-          for (final controller in _weights)
-            double.parse(controller.text.trim()),
-        ],
-        colors: [
-          for (final controller in _colors)
-            controller.text.trim().isEmpty
-                ? 'Default PLA spool'
-                : controller.text.trim(),
-        ],
+        durationSeconds: seconds,
+        weightsGrams: weights,
+        colors: [for (final row in _materials) row.color.text.trim()],
         pricing: ScanPricingInputs(
-          spoolPriceMicrosPerKg: _micros(_spoolPrices.first, 'Spool price'),
+          spoolPriceMicrosPerKg: ScanPricingDefaults.spoolPriceMicrosPerKg,
           spoolPricesMicrosPerKgByTool: [
-            for (var index = 0; index < _spoolPrices.length; index++)
-              _micros(_spoolPrices[index], 'Tool ${index + 1} spool price'),
+            for (var index = 0; index < _materials.length; index++)
+              _micros(_materials[index].rate, 'Filament ${index + 1} price'),
           ],
           electricityRateMicrosPerKwh: _micros(
             _electricityRate,
@@ -957,7 +1401,8 @@ class _ResultCardState extends State<_ResultCard> {
             _marginPercent,
             'Target margin',
           ),
-          batchQuantity: _integer(_batchQuantity, 'Batch quantity'),
+          batchQuantity: _integer(_batchQuantity, 'Units per plate'),
+          plateRuns: _integer(_plateRuns, 'Print runs'),
           taxBasisPoints: _basisPoints(_vatPercent, 'VAT'),
           minimumOrderMicros: _micros(_minimumOrder, 'Minimum order'),
           setupLaborMinutes: _integer(_setupMinutes, 'Setup labour'),
@@ -970,29 +1415,47 @@ class _ResultCardState extends State<_ResultCard> {
           shippingMicros: _micros(_shipping, 'Shipping'),
         ),
       );
-      if (!mounted) return false;
+      if (!mounted) return;
       setState(() {
         _validation = null;
         _scanPrice = price;
+        _reviewed = true;
       });
-      return true;
-    } catch (error) {
-      if (showError && mounted) setState(() => _validation = error.toString());
-      return false;
+      if (jumpToPrice) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final target = _priceKey.currentContext;
+          if (target != null) {
+            unawaited(
+              Scrollable.ensureVisible(
+                target,
+                alignment: 0.9,
+                duration: const Duration(milliseconds: 220),
+              ),
+            );
+          }
+        });
+      }
+    } on FormatException catch (error) {
+      setState(() {
+        _scanPrice = null;
+        _validation = error.message;
+      });
+    } on ArgumentError catch (error) {
+      setState(() {
+        _scanPrice = null;
+        _validation = error.message?.toString() ?? 'Check the pricing values.';
+      });
     }
   }
 
   void _resetPricingDefaults() {
-    for (final controller in _spoolPrices) {
-      controller.text = '80';
-    }
     _electricityRate.text = '0.30';
     _laborRate.text = '30';
     _machineRate.text = '5';
     _printerWatts.text = '200';
     _failurePercent.text = '5';
     _marginPercent.text = '40';
-    _batchQuantity.text = '1';
     _vatPercent.text = '0';
     _minimumOrder.text = '0';
     _setupMinutes.text = '0';
@@ -1000,12 +1463,25 @@ class _ResultCardState extends State<_ResultCard> {
     _unitPackaging.text = '0';
     _orderPackaging.text = '0';
     _shipping.text = '0';
-    _recalculatePrice();
+    if (_reviewed) _recalculatePrice();
   }
 
+  double _grams(_ScanMaterialRow row, int index) {
+    final grams = _number(row.grams);
+    if (grams == null || !grams.isFinite || grams < 0 || grams > 100000) {
+      throw FormatException(
+        'Enter a valid weight in grams for filament ${index + 1}.',
+      );
+    }
+    return grams;
+  }
+
+  double? _number(TextEditingController controller) =>
+      double.tryParse(controller.text.trim().replaceAll(',', '.'));
+
   int _micros(TextEditingController controller, String label) {
-    final value = double.tryParse(controller.text.trim());
-    if (value == null || value < 0) {
+    final value = _number(controller);
+    if (value == null || !value.isFinite || value < 0 || value > 1000000) {
       throw FormatException('$label must be a non-negative number.');
     }
     return (value * 1000000).round();
@@ -1013,15 +1489,15 @@ class _ResultCardState extends State<_ResultCard> {
 
   int _integer(TextEditingController controller, String label) {
     final value = int.tryParse(controller.text.trim());
-    if (value == null || value < 0) {
-      throw FormatException('$label must be a non-negative whole number.');
+    if (value == null || value < 0 || value > 10000) {
+      throw FormatException('$label must be a whole number from 0 to 10,000.');
     }
     return value;
   }
 
   int _basisPoints(TextEditingController controller, String label) {
-    final value = double.tryParse(controller.text.trim());
-    if (value == null || value < 0 || value >= 100) {
+    final value = _number(controller);
+    if (value == null || !value.isFinite || value < 0 || value > 99.99) {
       throw FormatException('$label must be between 0 and 99.99%.');
     }
     return (value * 100).round();
@@ -1029,86 +1505,120 @@ class _ResultCardState extends State<_ResultCard> {
 
   int? _parseDuration(String value) {
     final match = RegExp(r'^(\d{1,3}):(\d{2}):(\d{2})$').firstMatch(value);
-    if (match == null) return null;
-    return int.parse(match.group(1)!) * 3600 +
-        int.parse(match.group(2)!) * 60 +
-        int.parse(match.group(3)!);
+    final human = RegExp(
+      r'^(?=\d)(?:(\d{1,3})\s*h\s*)?(?:(\d{1,3})\s*m\s*)?(?:(\d{1,3})\s*s)?$',
+      caseSensitive: false,
+    ).firstMatch(value);
+    final duration = match ?? human;
+    if (duration == null) return null;
+    final hours = int.parse(duration.group(1) ?? '0');
+    final minutes = int.parse(duration.group(2) ?? '0');
+    final seconds = int.parse(duration.group(3) ?? '0');
+    if (match != null && (minutes >= 60 || seconds >= 60)) return null;
+    final total = hours * 3600 + minutes * 60 + seconds;
+    return total > 0 ? total : null;
   }
-
-  bool _isCrealityTotal(int index) =>
-      index < widget.estimate.materials.length &&
-      widget.estimate.materials[index].provenance == 'creality preview total';
 
   bool get _hasCrealityTotal => widget.estimate.materials.any(
     (material) => material.provenance == 'creality preview total',
   );
 }
 
+class _ScanMaterialRow {
+  _ScanMaterialRow({String grams = '', String color = ''})
+    : grams = TextEditingController(text: grams),
+      color = TextEditingController(text: color);
+
+  final TextEditingController grams;
+  final TextEditingController color;
+  final rate = TextEditingController(text: '80');
+
+  void dispose() {
+    grams.dispose();
+    color.dispose();
+    rate.dispose();
+  }
+}
+
+String _decimal(double value, int fractionDigits) =>
+    value.toStringAsFixed(fractionDigits).replaceFirst(RegExp(r'\.?0+$'), '');
+
 class _ScanPriceCard extends StatelessWidget {
-  const _ScanPriceCard({required this.breakdown});
-
+  const _ScanPriceCard({required this.breakdown, super.key});
   final PriceBreakdown breakdown;
-
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     String money(int micros) => (micros / 1000000).toStringAsFixed(2);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
+    final total = '${money(breakdown.finalPriceMicros)} AED';
+    final perUnit =
+        'AED ${money((breakdown.finalPriceMicros / breakdown.finishedUnits).round())}';
+    final duration =
+        '${breakdown.totalDurationSeconds ~/ 3600}h ${((breakdown.totalDurationSeconds % 3600) ~/ 60).toString().padLeft(2, '0')}m';
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xFF123C3B),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: const Color(0xFF27D3C2).withValues(alpha: .5),
+        gradient: const LinearGradient(
+          colors: [Color(0xFF163C3D), Color(0xFF152B37)],
         ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.secondary.withValues(alpha: .48)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.sell_outlined, color: Color(0xFF65E7D7)),
-              const SizedBox(width: 8),
-              Text(
-                'Estimated selling price',
-                style: Theme.of(context).textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const Spacer(),
-              Text(
-                '${money(breakdown.finalPriceMicros)} AED',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  color: const Color(0xFF65E7D7),
-                  fontWeight: FontWeight.w900,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Estimated selling price', style: theme.textTheme.titleMedium),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                total,
+                style: theme.textTheme.headlineMedium?.copyWith(
+                  color: scheme.secondary,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Per-color spool prices, batch quantity, VAT, minimum order and delivery costs are included from the quick-price settings below.',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: Colors.white70),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Cost ${money(breakdown.totalCostMicros)} AED · Profit ${money(breakdown.netProfitMicros)} AED · Material ${money(breakdown.materialMicros)} AED',
-            style: const TextStyle(color: Colors.white),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Units ${breakdown.finishedUnits} · Print time ${breakdown.totalDurationSeconds ~/ 3600}h ${((breakdown.totalDurationSeconds % 3600) ~/ 60).toString().padLeft(2, '0')}m · VAT ${money(breakdown.taxMicros)} AED',
-            style: const TextStyle(color: Colors.white),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            breakdown.minimumFloorApplied
-                ? 'Minimum order floor applied: ${money(breakdown.minimumFloorAdjustmentMicros)} AED.'
-                : 'For saved quotes, use Price calculator to add hardware extras and export a PDF.',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: Colors.white60),
-          ),
-        ],
+            ),
+            Text(
+              '$perUnit per unit · ${breakdown.finishedUnits} ${breakdown.finishedUnits == 1 ? 'unit' : 'units'} · $duration print time',
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              children: [
+                Text('Cost AED ${money(breakdown.totalCostMicros)}'),
+                Text('Profit AED ${money(breakdown.netProfitMicros)}'),
+                Text('Material AED ${money(breakdown.materialMicros)}'),
+                if (breakdown.taxMicros > 0)
+                  Text('VAT AED ${money(breakdown.taxMicros)}'),
+              ],
+            ),
+            if (breakdown.minimumFloorApplied)
+              Text(
+                'Minimum order added AED ${money(breakdown.minimumFloorAdjustmentMicros)}',
+              ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(
+                  ClipboardData(
+                    text:
+                        'Filarithm estimate\nTotal: $total\nUnits: ${breakdown.finishedUnits}\nPer unit: $perUnit\nPrint time: $duration',
+                  ),
+                );
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Estimate copied')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy_outlined),
+              label: const Text('Copy estimate'),
+            ),
+          ],
+        ),
       ),
     );
   }

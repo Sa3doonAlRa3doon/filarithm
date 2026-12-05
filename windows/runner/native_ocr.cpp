@@ -2,6 +2,7 @@
 
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
+#include <dwmapi.h>
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -12,6 +13,7 @@
 #include <winrt/base.h>
 
 #include <memory>
+#include <cstring>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -149,9 +151,91 @@ void HandleRecognize(const std::shared_ptr<EngineGate>& gate,
               "Windows OCR could not process the image.");
   }
 }
+
+// Take one in-memory snapshot of the monitor behind the scanner. The user
+// chooses what to keep in Flutter before any pixels are written to disk.
+void CaptureMonitor(HWND window, OcrResult& result) {
+  MONITORINFO monitor{};
+  monitor.cbSize = sizeof(monitor);
+  if (!GetMonitorInfo(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                      &monitor)) {
+    result.Error("screen_unavailable", "Could not find the scanner's display.");
+    return;
+  }
+  const auto& bounds = monitor.rcMonitor;
+  const int width = bounds.right - bounds.left;
+  const int height = bounds.bottom - bounds.top;
+  if (width <= 0 || height <= 0 ||
+      static_cast<int64_t>(width) * height > 40000000) {
+    result.Error("screen_size", "This display is too large to capture.");
+    return;
+  }
+  BITMAPINFO bitmap_info{};
+  auto& header = bitmap_info.bmiHeader;
+  header.biSize = sizeof(header);
+  header.biWidth = width;
+  header.biHeight = -height;  // Top-down pixel rows.
+  header.biPlanes = 1;
+  header.biBitCount = 24;
+  header.biCompression = BI_RGB;
+  const int stride = (width * 3 + 3) & ~3;
+  header.biSizeImage = static_cast<DWORD>(stride * height);
+
+  const bool maximized = IsZoomed(window) != 0;
+  BOOL previous_transitions = FALSE;
+  const bool can_restore_transitions = SUCCEEDED(DwmGetWindowAttribute(
+      window, DWMWA_TRANSITIONS_FORCEDISABLED, &previous_transitions,
+      sizeof(previous_transitions)));
+  if (can_restore_transitions) {
+    const BOOL disabled = TRUE;
+    DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED,
+                          &disabled, sizeof(disabled));
+  }
+  ShowWindow(window, SW_HIDE);
+  // The compositor can retain the old window during its hide animation.
+  Sleep(320);
+  DwmFlush();
+  HDC screen = GetDC(nullptr);
+  HDC memory = screen ? CreateCompatibleDC(screen) : nullptr;
+  void* pixels = nullptr;
+  HBITMAP bitmap = memory ? CreateDIBSection(screen, &bitmap_info,
+                          DIB_RGB_COLORS, &pixels, nullptr, 0) : nullptr;
+  HGDIOBJ old = bitmap ? SelectObject(memory, bitmap) : nullptr;
+  const bool captured = old && old != HGDI_ERROR && pixels &&
+      BitBlt(memory, 0, 0, width, height, screen, bounds.left, bounds.top,
+             SRCCOPY | CAPTUREBLT);
+  ShowWindow(window, maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+  if (can_restore_transitions) {
+    DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED,
+                          &previous_transitions, sizeof(previous_transitions));
+  }
+  SetForegroundWindow(window);
+
+  if (captured) {
+    BITMAPFILEHEADER file_header{};
+    file_header.bfType = 0x4D42;
+    file_header.bfOffBits = sizeof(file_header) + sizeof(header);
+    file_header.bfSize = file_header.bfOffBits + header.biSizeImage;
+    std::vector<uint8_t> bytes(file_header.bfSize);
+    std::memcpy(bytes.data(), &file_header, sizeof(file_header));
+    std::memcpy(bytes.data() + sizeof(file_header), &header, sizeof(header));
+    std::memcpy(bytes.data() + file_header.bfOffBits, pixels, header.biSizeImage);
+    result.Success(EncodableValue(EncodableMap{
+        {EncodableValue("bmp"), EncodableValue(std::move(bytes))},
+        {EncodableValue("width"), EncodableValue(width)},
+        {EncodableValue("height"), EncodableValue(height)},
+    }));
+  } else {
+    result.Error("screen_capture_failed", "Could not take a display snapshot.");
+  }
+  if (old && old != HGDI_ERROR) SelectObject(memory, old);
+  if (bitmap) DeleteObject(bitmap);
+  if (memory) DeleteDC(memory);
+  if (screen) ReleaseDC(nullptr, screen);
+}
 }  // namespace
 
-void RegisterNativeOcrHandler(flutter::FlutterEngine* engine) {
+void RegisterNativeOcrHandler(flutter::FlutterEngine* engine, HWND window) {
   if (engine == nullptr) return;
   const auto gate = Gate();
   {
@@ -162,8 +246,12 @@ void RegisterNativeOcrHandler(flutter::FlutterEngine* engine) {
       engine->messenger(), kChannelName,
       &flutter::StandardMethodCodec::GetInstance());
   channel->SetMethodCallHandler(
-      [gate](const flutter::MethodCall<EncodableValue>& call,
+      [gate, window](const flutter::MethodCall<EncodableValue>& call,
                std::unique_ptr<OcrResult> result) {
+        if (call.method_name() == "captureMonitor") {
+          CaptureMonitor(window, *result);
+          return;
+        }
         auto shared_result = std::shared_ptr<OcrResult>(std::move(result));
         if (call.method_name() == "availability") {
           std::thread([gate, result = std::move(shared_result)]() mutable {

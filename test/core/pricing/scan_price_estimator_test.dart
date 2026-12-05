@@ -111,4 +111,39 @@ void main() {
       expect(result.finalPriceMicros, 26250000);
     },
   );
+  test(
+    'repeats material and print time for runs and counts units per plate',
+    () {
+      const estimate = OcrEstimate(
+        rawText: '',
+        durationSeconds: 3600,
+        weightsMg: [20000],
+        confidenceBasisPoints: 9200,
+      );
+      final price = const ScanPriceEstimator().calculate(
+        estimate: estimate,
+        weightsGrams: [20],
+        colors: ['pink'],
+        pricing: const ScanPricingInputs(
+          spoolPriceMicrosPerKg: 100000000,
+          electricityRateMicrosPerKwh: 500000,
+          laborRateMicrosPerHour: 0,
+          machineRateMicrosPerHour: 4000000,
+          printerWatts: 200,
+          failureAllowanceBasisPoints: 0,
+          targetMarginBasisPoints: 0,
+          batchQuantity: 4,
+          plateRuns: 3,
+          orderPackagingMicros: 500000,
+        ),
+      );
+      expect(price.materialMicros, 6000000);
+      expect(price.totalDurationSeconds, 10800);
+      expect(price.totalPlateRuns, 3);
+      expect(price.finishedUnits, 12);
+      expect(price.machineMicros, 12000000);
+      expect(price.packagingMicros, 500000);
+      expect(price.finalPriceMicros, 18800000);
+    },
+  );
 }

@@ -8,7 +8,11 @@ The canonical implementation backlog is the [Filarithm v1.0 Production milestone
 
 ## What works
 
-- Android camera/image OCR with the bundled Google ML Kit Latin model.
+- Android camera/image OCR with the bundled Google ML Kit Latin model, high-resolution capture with a compatibility fallback, and tap-to-focus, exposure, flash, and zoom controls where supported.
+- The scanner compares standard, enlarged, sharpened, and low-contrast OCR passes by default. You can disable **Accuracy boost** under **Image correction** for faster scans. Review conflicting readings before confirming a price.
+- In **Scan to price**, choose a screenshot, rescan it after adjusting image correction, or enter the measurements manually. You can use the per-kilogram price from a saved material and copy a confirmed estimate to the clipboard.
+- On Windows, **Select screen region** previews the monitor inside Filarithm. Only the selected rectangle goes through OCR.
+- **Units per plate** describes the copies already in each sliced plate. **Print runs** repeats that plate's time and filament use. Compare per-color weights with any slicer total before confirming.
 - Ubuntu image OCR through local `tesseract-ocr` with grayscale and contrast normalization.
 - Windows screenshot/clipboard/drag-and-drop OCR through local Tesseract with the same preprocessing pipeline, plus a temporary screen-region selector that returns to Filarithm without keeping a permanent screenshot.
 - Ubuntu screenshot, clipboard, drag-and-drop, and screen-region OCR through local Tesseract; capture files remain in the system temporary directory and are deleted after processing.
