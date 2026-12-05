@@ -85,7 +85,11 @@ jobs:
           arch: x86_64
           profile: Nexus 5X
           disable-spellchecker: true
-          script: timeout --signal=TERM 15m bash -lc 'FILARITHM_X64_ONLY=true flutter test integration_test/quote_share_test.dart integration_test/scanner_ocr_test.dart --no-uninstall'
+          script: >-
+            timeout --signal=TERM 15m bash -lc
+            'export FILARITHM_X64_ONLY=true;
+            flutter test integration_test/scanner_ocr_test.dart --no-uninstall &&
+            flutter test integration_test/quote_share_test.dart --no-uninstall'
 
   windows-smoke:
     runs-on: windows-2022
