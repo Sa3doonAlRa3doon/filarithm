@@ -1073,10 +1073,7 @@ class _ResultCardState extends State<_ResultCard> {
                 Icons.info_outline,
               ),
             if (widget.estimate.sampledHexColors.isNotEmpty)
-              _reviewNote(
-                'Possible swatches: ${widget.estimate.sampledHexColors.join(', ')}',
-                Icons.palette_outlined,
-              ),
+              _buildDetectedSwatches(context),
             const SizedBox(height: 8),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
@@ -1166,6 +1163,71 @@ class _ResultCardState extends State<_ResultCard> {
         ],
       ),
     );
+  }
+
+  Widget _buildDetectedSwatches(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 6, bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Color.lerp(scheme.surface, scheme.secondary, .04),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.palette_outlined, size: 18, color: scheme.secondary),
+              const SizedBox(width: 8),
+              const Expanded(child: Text('Detected color swatches')),
+              Text(
+                'Tap to assign',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final hex in widget.estimate.sampledHexColors)
+                ActionChip(
+                  key: ValueKey('detected-swatch-$hex'),
+                  avatar: CircleAvatar(
+                    radius: 9,
+                    backgroundColor: _swatchColor(hex),
+                  ),
+                  label: Text(hex),
+                  onPressed: () => _assignDetectedSwatch(hex),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Color _swatchColor(String hex) {
+    final value = int.tryParse(hex.replaceFirst('#', ''), radix: 16);
+    return value == null
+        ? Theme.of(context).colorScheme.outline
+        : Color(0xFF000000 | value);
+  }
+
+  void _assignDetectedSwatch(String hex) {
+    final index = _materials.indexWhere((row) => row.color.text.trim().isEmpty);
+    if (index < 0) {
+      _materials.add(_ScanMaterialRow(color: hex));
+    } else {
+      _materials[index].color.text = hex;
+    }
+    _invalidatePrice();
   }
 
   Widget _buildMaterial(BuildContext context, int index, _ScanMaterialRow row) {
