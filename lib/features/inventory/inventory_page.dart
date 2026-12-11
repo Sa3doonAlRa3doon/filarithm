@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/database/app_database.dart';
+import 'nfc_inventory_page.dart';
 
 class InventoryPage extends StatefulWidget {
   const InventoryPage({required this.database, super.key});
@@ -20,7 +21,7 @@ class _InventoryPageState extends State<InventoryPage>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    _tabs = TabController(length: 3, vsync: this);
   }
 
   @override
@@ -38,6 +39,7 @@ class _InventoryPageState extends State<InventoryPage>
         tabs: const [
           Tab(text: 'Material profiles'),
           Tab(text: 'Physical spools'),
+          Tab(text: 'NFC inventory'),
         ],
       ),
       body: TabBarView(
@@ -45,10 +47,11 @@ class _InventoryPageState extends State<InventoryPage>
         children: [
           _MaterialList(database: widget.database),
           _SpoolList(database: widget.database),
+          const NfcInventoryPage(),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _tabs.index == 0
+        onPressed: _tabs.index == 2 ? null : () => _tabs.index == 0
             ? _showMaterialDialog(context)
             : _showSpoolDialog(context),
         icon: const Icon(Icons.add),
