@@ -43,10 +43,12 @@ class _NfcInventoryPageState extends State<NfcInventoryPage> {
 
   Future<dynamic> _request(String path, Map<String, dynamic> body) async {
     final request = await _client.postUrl(Uri.parse('$_server$path')).timeout(const Duration(seconds: 7));
+    final payload = utf8.encode(jsonEncode(body));
     request.headers.contentType = ContentType.json;
+    request.contentLength = payload.length;
     request.headers.set('Origin', _server);
     if (_cookie != null) request.headers.set('Cookie', _cookie!);
-    request.write(jsonEncode(body));
+    request.add(payload);
     final response = await request.close().timeout(const Duration(seconds: 7));
     final content = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 7));
     final decoded = jsonDecode(content);
