@@ -14,6 +14,18 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "ae.aveonex.filarithm"
+    flavorDimensions += "edition"
+    productFlavors {
+        create("owner") {
+            dimension = "edition"
+            manifestPlaceholders["appLabel"] = "Filarithm Owner"
+        }
+        create("community") {
+            dimension = "edition"
+            applicationIdSuffix = ".community"
+            manifestPlaceholders["appLabel"] = "Filarithm"
+        }
+    }
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
 

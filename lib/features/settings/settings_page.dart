@@ -35,7 +35,9 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _downloadedUpdatePath;
   final _updateService = AppUpdateService();
   final _updateBridge = const UpdatePlatformBridge();
-  final _businessName = TextEditingController(text: 'AVEONEX');
+  final _businessName = TextEditingController(
+    text: const bool.fromEnvironment('AVEONEX_OWNER_EDITION') ? 'AVEONEX' : 'My Business',
+  );
   final _phone = TextEditingController();
   final _email = TextEditingController();
   final _addressEnglish = TextEditingController();
@@ -490,6 +492,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Uri? get _workshopDashboard {
+    if (!const bool.fromEnvironment('AVEONEX_OWNER_EDITION')) return null;
     const address = String.fromEnvironment('AVEONEX_DASHBOARD_URL');
     final uri = Uri.tryParse(address);
     if (uri == null ||

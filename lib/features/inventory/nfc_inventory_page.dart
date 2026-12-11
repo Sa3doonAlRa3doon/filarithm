@@ -7,7 +7,7 @@ import 'package:nfc_manager/nfc_manager.dart';
 import 'package:nfc_manager/nfc_manager_android.dart';
 import 'package:uuid/uuid.dart';
 
-const _server = 'https://pi5-1.tailc8518a.ts.net:8446';
+const _server = String.fromEnvironment('AVEONEX_PRIVATE_SERVER_URL');
 
 class NfcInventoryPage extends StatefulWidget {
   const NfcInventoryPage({super.key});
@@ -87,6 +87,7 @@ class _NfcInventoryPageState extends State<NfcInventoryPage> {
 
   Future<void> _scan() => _run(() async {
     if (!Platform.isAndroid) throw StateError('NFC scanning requires Android.');
+    if (_server.isEmpty) throw StateError('This edition has no private server configured.');
     if (_cookie == null) throw StateError('Sign in to the Pi first.');
     // Confirm the private Pi is reachable before opening a tag session.
     await _request('/api/v1/actions/inventory', {});
