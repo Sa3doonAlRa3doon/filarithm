@@ -3,11 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:nfc_manager/nfc_manager.dart';
 import 'package:nfc_manager/nfc_manager_android.dart';
 import 'package:uuid/uuid.dart';
 
 const _server = String.fromEnvironment('AVEONEX_PRIVATE_SERVER_URL');
+const _loginStore = FlutterSecureStorage();
+const _savedUserKey = 'aveonex_nfc_username';
+const _savedPasswordKey = 'aveonex_nfc_password';
 
 class NfcInventoryPage extends StatefulWidget {
   const NfcInventoryPage({super.key});
@@ -30,6 +34,29 @@ class _NfcInventoryPageState extends State<NfcInventoryPage> {
   Map<String, dynamic>? _spool;
   String _message = 'Connect Tailscale to continue';
   bool _busy = false;
+  bool _rememberLogin = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreLogin());
+  }
+
+  Future<void> _restoreLogin() async {
+    if (!Platform.isAndroid || _server.isEmpty) return;
+    try {
+      final username = await _loginStore.read(key: _savedUserKey);
+      final password = await _loginStore.read(key: _savedPasswordKey);
+      if (!mounted || username == null || password == null) return;
+      _username.text = username;
+      await _run(() async {
+        await _request('/api/v1/login', {'username': username, 'password': password});
+        if (mounted) setState(() => _message = 'Connected to AVEONEX. Scan a color tag.');
+      });
+    } catch (_) {
+      if (mounted) setState(() => _message = 'Saved login unavailable. Sign in again.');
+    }
+  }
 
   @override
   void dispose() {
@@ -41,7 +68,7 @@ class _NfcInventoryPageState extends State<NfcInventoryPage> {
     super.dispose();
   }
 
-  Future<dynamic> _request(String path, Map<String, dynamic> body) async {
+  Future<dynamic> _request(String path, Map<String, dynamic> body, {bool retryAfterLogin = true}) async {
     final request = await _client.postUrl(Uri.parse('$_server$path')).timeout(const Duration(seconds: 7));
     final payload = utf8.encode(jsonEncode(body));
     request.headers.contentType = ContentType.json;
@@ -52,6 +79,16 @@ class _NfcInventoryPageState extends State<NfcInventoryPage> {
     final response = await request.close().timeout(const Duration(seconds: 7));
     final content = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 7));
     final decoded = jsonDecode(content);
+    if (response.statusCode == 401 && path != '/api/v1/login') {
+      _cookie = null;
+      final username = retryAfterLogin ? await _loginStore.read(key: _savedUserKey) : null;
+      final password = retryAfterLogin ? await _loginStore.read(key: _savedPasswordKey) : null;
+      if (username != null && password != null) {
+        await _request('/api/v1/login', {'username': username, 'password': password});
+        return _request(path, body, retryAfterLogin: false);
+      }
+      if (mounted) setState(() {});
+    }
     if (response.statusCode >= 400) {
       throw StateError(decoded is Map ? '${decoded['detail'] ?? 'Request failed'}' : 'Request failed');
     }
@@ -82,9 +119,34 @@ class _NfcInventoryPageState extends State<NfcInventoryPage> {
   }
 
   Future<void> _signIn() => _run(() async {
-    await _request('/api/v1/login', {'username': _username.text.trim(), 'password': _password.text});
+    final username = _username.text.trim();
+    final password = _password.text;
+    await _request('/api/v1/login', {'username': username, 'password': password});
+    if (_rememberLogin) {
+      await _loginStore.write(key: _savedUserKey, value: username);
+      await _loginStore.write(key: _savedPasswordKey, value: password);
+    } else {
+      await _loginStore.delete(key: _savedUserKey);
+      await _loginStore.delete(key: _savedPasswordKey);
+    }
     _password.clear();
     setState(() => _message = 'Connected to AVEONEX. Scan a color tag.');
+  });
+
+  Future<void> _signOut() => _run(() async {
+    try {
+      if (_cookie != null) await _request('/api/v1/logout', {});
+    } catch (_) {
+      // Local sign-out must still work when Tailscale or the Pi is offline.
+    } finally {
+      await _loginStore.delete(key: _savedUserKey);
+      await _loginStore.delete(key: _savedPasswordKey);
+      _cookie = null;
+      _tag = null;
+      _spool = null;
+      _password.clear();
+      if (mounted) setState(() => _message = 'Signed out. Saved login removed.');
+    }
   });
 
   Future<void> _scan() => _run(() async {
@@ -153,8 +215,14 @@ class _NfcInventoryPageState extends State<NfcInventoryPage> {
     if (_cookie == null) ...[
       TextField(controller: _username, decoration: const InputDecoration(labelText: 'AVEONEX username')),
       TextField(controller: _password, obscureText: true, decoration: const InputDecoration(labelText: 'Password')),
+      CheckboxListTile(
+        title: const Text('Remember login on this phone'),
+        value: _rememberLogin,
+        onChanged: _busy ? null : (value) => setState(() => _rememberLogin = value ?? false),
+      ),
       FilledButton(onPressed: _busy ? null : _signIn, child: const Text('Connect to Pi')),
     ] else ...[
+      OutlinedButton(onPressed: _busy ? null : _signOut, child: const Text('Sign out and forget login')),
       FilledButton.icon(onPressed: _busy ? null : _scan, icon: const Icon(Icons.nfc), label: const Text('Scan NFC color tag')),
       if (_tag != null) Text('Tag ID: $_tag'),
       if (_tag != null && _spool == null) ...[
