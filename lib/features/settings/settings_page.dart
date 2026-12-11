@@ -90,6 +90,17 @@ class _SettingsPageState extends State<SettingsPage> {
             'All workshop data stays in the local SQLite database. No account, cloud server, telemetry or advertisements.',
           ),
           const SizedBox(height: 24),
+          if (_workshopDashboard != null) ...[
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.dashboard_outlined),
+                title: const Text('AVEONEX business dashboard'),
+                subtitle: const Text('Open the private workshop site'),
+                onTap: () => _openWorkshopDashboard(_workshopDashboard!),
+              ),
+            ),
+            const SizedBox(height: 20),
+          ],
           Card(
             child: Column(
               children: [
@@ -475,6 +486,29 @@ class _SettingsPageState extends State<SettingsPage> {
           _updateProgress = (received / total).clamp(0.0, 1.0);
         });
       },
+    );
+  }
+
+  Uri? get _workshopDashboard {
+    const address = String.fromEnvironment('AVEONEX_DASHBOARD_URL');
+    final uri = Uri.tryParse(address);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      return null;
+    }
+    return uri;
+  }
+
+  Future<void> _openWorkshopDashboard(Uri uri) async {
+    if (await launchUrl(uri, mode: LaunchMode.externalApplication) || !mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Could not open the workshop dashboard.')),
     );
   }
 
